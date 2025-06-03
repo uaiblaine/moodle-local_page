@@ -26,7 +26,7 @@
 defined('MOODLE_INTERNAL') || die;
 
 $plugin->requires   = 2022112817;
-$plugin->version    = 2025041101;
-$plugin->release    = 'v1.0';
+$plugin->version    = 2025060301;
+$plugin->release    = 'v1.0.2';
 $plugin->maturity   = MATURITY_STABLE;
 $plugin->component  = 'local_page';
