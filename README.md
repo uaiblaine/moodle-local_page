@@ -215,7 +215,7 @@ a site-wide page without one carries none, as before.
 
 `\local_page\local\catalogue::for_viewer(int $categoryid): array` answers the pages of a course
 category that the **current viewer** may read, for a list another plugin draws - the category
-showcase of the FUNDASEG theme shows them under its header. Each entry is
+showcase of a site theme shows them under its header. Each entry is
 `['id' => int, 'name' => string, 'url' => string, 'description' => string]`: the name and the *Meta
 Description* in the plain spelling (escape them once, where you write them), and the page's canonical
 address. The list is ordered by name.
@@ -236,7 +236,7 @@ works the same with or without it.
 ## Adopting category pages
 
 This section is for the administrator taking category pages into production. It was written for the
-FUNDASEG site (Moodle 5.2, `forcelogin` on, NGINX, `local_unlistedcourses` installed), where the
+reference site (Moodle 5.2, `forcelogin` on, NGINX, `local_unlistedcourses` installed), where the
 plugin is not installed yet, so there is nothing to migrate: step 1 of the checklist confirms that
 before anything else is done. Every expected value below was measured on a development copy of
 Moodle 5.2 on 2026-09-23, with one exception said where it appears: that copy shows developer
@@ -375,7 +375,7 @@ echo "pages: ", $DB->count_records("local_page"), " (not deleted: ", $DB->count_
 echo "files: ", $DB->count_records_select("files", "component = ? AND filename <> ?", ["local_page", "."]), "\n";'
 ```
 
-Expected at FUNDASEG today: `local_page is not installed`. A version of `2026050805` or lower means
+Expected at the reference site today: `local_page is not installed`. A version of `2026050805` or lower means
 upstream's plugin is already there, with the pages and files counted: follow the upgrade notes above,
 the slug listing included, before going further.
 

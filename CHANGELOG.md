@@ -248,7 +248,7 @@ Moodle 5.3 declared supported; CI runs a 5.3 leg. No table, column or upgrade st
 
 ## [1.0.10+uai.13] - 2026-09-27
 
-A read API for another plugin to list a category's pages - the category showcase of the FUNDASEG
+A read API for another plugin to list a category's pages - the category showcase of a site
 theme draws them under its header. No table, column or upgrade step changes.
 
 ### Added

@@ -27,7 +27,7 @@ namespace local_page\local;
 /**
  * The pages of a course category the current viewer may read, for a list another plugin draws.
  *
- * The plugin's read API for a caller outside it - the category showcase of the FUNDASEG theme lists a
+ * The plugin's read API for a caller outside it - the category showcase of a site theme lists a
  * category's pages beside its courses. Its answer is exactly what the viewer would be let through by
  * the page address, and nothing more, so a list can never name a page its link would refuse:
  *
