@@ -126,7 +126,7 @@ $string['onlyloggedin_publishlocked'] = 'Publicar para visitantes não autentica
 $string['page:addpages'] = 'Adicionar e editar páginas personalizadas do site e esvaziar a lixeira delas (HTML confiável, metadados brutos de cabeçalho e HTML de conteúdo; declarada como RISK_XSS e RISK_DATALOSS). Por padrão, só o papel de gerente a possui; atribua-a apenas a papéis que possam colocar marcação arbitrária diante de todos os visitantes.';
 $string['page:managecategorypages'] = 'Criar e editar as páginas personalizadas que pertencem a uma categoria de cursos. Quem tem esta permissão edita páginas apenas nas categorias em que ela foi concedida; as páginas do site continuam sob \'Adicionar e editar páginas personalizadas do site\'. Declarada como RISK_SPAM porque a página carrega texto escrito pelo autor, e como RISK_DATALOSS porque quem a possui esvazia a lixeira da categoria.';
 $string['page:publishcategorypages'] = 'Publicar uma página de categoria para visitantes não autenticados. Propositalmente separada da edição: escrever uma página e colocá-la diante da web aberta são atos diferentes, e um papel pode merecer confiança para um e não para o outro. Declarada agora e aplicada pela verificação de publicação que vem a seguir.';
-$string['page_content_description'] = 'Informe aqui o conteúdo da página.';
+$string['page_content_description'] = 'Conteúdo da página';
 $string['page_content_description_help'] = 'O corpo da página, com as imagens e os arquivos colocados nele.
 
 * **Arquivos da página** seguem a página: enquanto ela não está publicada, está fora das datas, é limitada por "Capacidade obrigatória" ou "Somente usuários autenticados", ou está na lixeira, quem não pode ver a página também não consegue abri-los.
