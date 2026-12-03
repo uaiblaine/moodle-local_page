@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## [Unreleased]
+
+### Changed
+- The editor no longer fills a `contextid` value into its defaults: the hidden field it fed was
+  removed in 1.0.10+uai.22, and nothing read the value since. No change in what the form shows or
+  saves.
+
 ## [1.0.10+uai.23] - 2026-12-03
 
 Documentation of a known limitation (SEC-01). No code path, upgrade step or table changes.

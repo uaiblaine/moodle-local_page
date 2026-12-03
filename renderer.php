@@ -487,8 +487,6 @@ class local_page_renderer extends plugin_renderer_base {
         $forform->metatitle = $page->metatitle;
         $forform->metarobots = $page->metarobots;
         $forform->id = $page->id;
-        // The hidden transport carries the stored convention, which is what the save path re-checks.
-        $forform->contextid = \local_page\local\scope::stored_contextid($editcontext);
         $forform->pagedate = $page->pagedate;
         $forform->enddate = $page->enddate;
         $forform->onlyloggedin = $page->onlyloggedin;
