@@ -360,7 +360,7 @@ class pages_edit_product_form extends moodleform {
      * rows are never renamed to match.
      *
      * The Open Graph image is refused unless its content is the image type its name says: the file
-     * manager accepts a file by its extension alone, and this image is served to anybody.
+     * manager accepts a file by its extension alone, and this image is served inline.
      *
      * @param array $data Submitted values, "fieldname" => value
      * @param array $files Uploaded files, unused here
@@ -396,12 +396,12 @@ class pages_edit_product_form extends moodleform {
             }
 
             if ($unknown !== null) {
-                $errors['accesslevel'] = get_string('accesslevel_unknowncapability', 'local_page', $unknown);
+                $errors['accesslevel'] = get_string('accesslevel_unknowncapability', 'local_page', s($unknown));
             } else if ($entries > 0 && $positives === 0) {
                 /*
-                 * A list of negations only grants the page to everyone: the predicate starts at
-                 * "no access" and a negated entry flips it to "access" for anyone who does NOT hold
-                 * the capability, which includes every anonymous visitor.
+                 * A list of negations only restricts nobody who matters: local_page_access_level_allows()
+                 * admits everybody who holds none of the negated capabilities, every anonymous
+                 * visitor included.
                  */
                 $errors['accesslevel'] = get_string('accesslevel_negationonly', 'local_page');
             }
@@ -413,15 +413,21 @@ class pages_edit_product_form extends moodleform {
          * categories may each have a "contact".
          */
         $menuname = \core_text::strtolower(trim((string) ($data['menuname'] ?? '')));
-        $contextid = (int) ($data['contextid'] ?? 0);
+        /*
+         * The context and the page come from what the form was built for, never from the posted hidden
+         * fields: a posted contextid or id would let an author ask whether a slug is taken in a
+         * context they may not edit, or exempt another page's slug from the check.
+         */
+        $contextid = \local_page\local\scope::stored_contextid($this->pagecontext);
+        $pageid = (int) $this->callingpage;
         if ($menuname !== '' && \local_page\local\slug::is_reserved($menuname)) {
             $errors['menuname'] = get_string('menuname_reserved', 'local_page');
-        } else if ($menuname !== '' && \local_page\local\slug::is_taken($menuname, (int) ($data['id'] ?? 0), $contextid)) {
+        } else if ($menuname !== '' && \local_page\local\slug::is_taken($menuname, $pageid, $contextid)) {
             $errors['menuname'] = get_string('menuname_taken', 'local_page');
         }
 
         /*
-         * The image goes out to anybody at an address a scraper fetches, so a file whose content is
+         * The image goes out inline at an address a scraper fetches, so a file whose content is
          * not the raster its name says — an SVG saved as cover.png — is refused here rather than
          * stored. The draft area is the submitting user's, which is where the file manager put it.
          */

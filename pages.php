@@ -28,7 +28,7 @@ require_once(dirname(dirname(dirname(__FILE__))) . '/config.php');
 // Include the library file for local pages functionality.
 require_once($CFG->dirroot . '/local/page/lib.php');
 
-// Get the page ID to delete from URL parameters.
+// Get the page ID to delete, posted by the card's confirmation form.
 $deletepage = optional_param('pagedel', 0, PARAM_INT);
 // Which set of pages this screen lists: the site's, or one course category's.
 $contextid = optional_param('contextid', 0, PARAM_INT);
@@ -45,16 +45,13 @@ if (isguestuser()) {
     redirect(get_login_url());
 }
 
-// Set up the page context.
-if ($contextid > 0) {
-    $context = \core\context::instance_by_id($contextid, MUST_EXIST);
-    if ($context->contextlevel != CONTEXT_SYSTEM && $context->contextlevel != CONTEXT_COURSECAT) {
-        // Custom pages exist at those two levels only; anything else is a hand-edited URL.
-        throw new moodle_exception('invalidcontext');
-    }
-} else {
-    $context = context_system::instance();
-}
+/*
+ * Authorise before anything about the context reaches the page: set_category_by_id() puts the category
+ * in the body class and the debugging footer, and the heading prints its name. Every refusal of an id
+ * that is not the system context is the same answer, whether it names nothing, another level or a
+ * category the user may not manage ({@see \local_page\local\scope::require_manageable()}).
+ */
+$context = \local_page\local\scope::require_manageable($contextid);
 $listurl = local_page_list_url($context);
 
 // Set PAGE variables for the current page.
@@ -72,21 +69,18 @@ if ($context->contextlevel == CONTEXT_COURSECAT) {
     /*
      * Say whose pages these are. The category is read with $alwaysreturnhidden, because
      * core_course_category::get() otherwise throws 'cannotviewcategory' for a category the viewer
-     * cannot browse; who may use this screen is decided by the capability check below.
+     * cannot browse; the user was authorised to manage its pages above.
      */
     $PAGE->set_heading(core_course_category::get((int) $context->instanceid, MUST_EXIST, true)->get_formatted_name());
 } else {
     $PAGE->set_heading(get_string('pagesetup_heading', 'local_page'));
 }
 
-// Check the capability for managing pages in THIS context, now that the context is known.
-require_capability(\local_page\local\scope::capability($context), $context);
-
-// Handle page deletion if requested.
-if ($deletepage !== 0) {
+// Handle page deletion, posted by the card's confirmation form; a link followed by GET deletes nothing.
+if ($deletepage !== 0 && data_submitted()) {
     require_sesskey();
     // The page goes to this context's recycle bin. Only a page of the context this screen was
-    // authorised for: the capability was checked there, and the id travels in a link, so without the
+    // authorised for: the capability was checked there, and the id is posted, so without the
     // comparison a category manager could delete a site-wide page by typing its id.
     \local_page\local\bin::delete($deletepage, $context);
     // Redirect to the same page to prevent resubmission.

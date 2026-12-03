@@ -25,7 +25,18 @@
 defined('MOODLE_INTERNAL') || die();
 
 $string['accesslevel'] = 'Capacidade obrigatória';
-$string['accesslevel_help'] = 'Lista opcional de capacidades do Moodle, separadas por vírgula, que restringem ainda mais quem pode ver esta página (além da situação, das datas e de "somente usuários autenticados"). <strong>A avaliação ocorre da esquerda para a direita, com resultado do tipo OU:</strong> cada entrada só é aplicada enquanto o acesso ainda não tiver sido concedido; o nome simples de uma capacidade concede acesso a quem a possui; um nome precedido de <strong>!</strong> concede acesso a quem <em>não</em> a possui. Assim que uma entrada concede acesso, as demais são ignoradas — a ordem importa quando regras positivas e negadas são misturadas. Exemplo: <code>moodle/course:view, !moodle/site:config</code> libera qualquer usuário com permissão de ver o curso que não seja administrador geral do site. Deixe em branco para não aplicar nenhuma restrição adicional por capacidade.';
+$string['accesslevel_help'] = 'Capacidades que o leitor precisa ter, ou não pode ter, para ver esta página, em uma lista separada por vírgulas. Vale além de "Situação", das datas de publicação e de "Somente usuários autenticados".
+
+* O nome de uma capacidade, como <code>moodle/course:create</code>, admite o leitor que a possui. Quando a lista nomeia várias, basta possuir qualquer uma delas.
+* Um nome iniciado por **!**, como <code>!moodle/category:manage</code>, recusa o leitor que possui essa capacidade, seja o que for que ele possua além dela.
+* A ordem das entradas não importa, e uma entrada vazia é ignorada.
+* Uma lista formada apenas por nomes iniciados por **!** é recusada: ela admitiria todo visitante que não possui nenhuma delas, inclusive visitantes anônimos.
+* As capacidades são verificadas onde a página está: no site, para uma página do site, e na categoria, para uma página de categoria.
+* Os administradores do site sempre veem a página.
+
+**Exemplo**: <code>moodle/course:create, !moodle/category:manage</code> mostra a página aos criadores de cursos e não aos gestores de categoria, que possuem as duas capacidades.
+
+Deixe o campo em branco para não restringir nada além das outras configurações da página.';
 $string['accesslevel_negationonly'] = 'A capacidade obrigatória não pode ser formada apenas por entradas negadas. Uma regra como <code>!moodle/site:config</code> concede a página a todo visitante que <em>não</em> possui a capacidade, inclusive visitantes anônimos, e portanto não restringe nada. Acrescente uma capacidade positiva junto da negação.';
 $string['accesslevel_unknowncapability'] = 'A capacidade \'{$a}\' não existe neste site. Verifique a grafia e use o nome completo, como <code>moodle/site:config</code>.';
 $string['addpage'] = 'Adicionar nova página';
@@ -112,11 +123,12 @@ $string['onlyloggedin_description_help'] = '<ul>
     <li>Usuários visitantes veem uma mensagem informando que a página é visível somente para usuários autenticados.</li>
 </ul>';
 $string['onlyloggedin_publishlocked'] = 'Publicar para visitantes não autenticados exige a permissão \'Publicar uma página de categoria para visitantes não autenticados\' (<code>local/page:publishcategorypages</code>) nesta categoria de cursos, que você não possui aqui. A página é salva apenas para usuários autenticados.';
-$string['page:addpages'] = 'Adicionar e editar páginas personalizadas do site (HTML confiável, metadados brutos de cabeçalho e HTML de conteúdo — declarada como RISK_XSS). O papel padrão de criador de curso pode exercê-la em todo o site; atribua-a apenas a papéis que devam poder injetar marcação arbitrária para todos os visitantes.';
-$string['page:managecategorypages'] = 'Criar e editar as páginas personalizadas que pertencem a uma categoria de cursos. Quem tem esta permissão edita páginas apenas nas categorias em que ela foi concedida; as páginas do site continuam sob \'Adicionar e editar páginas personalizadas do site\'. Declarada como RISK_SPAM porque a página carrega texto escrito pelo autor.';
+$string['page:addpages'] = 'Adicionar e editar páginas personalizadas do site e esvaziar a lixeira delas (HTML confiável, metadados brutos de cabeçalho e HTML de conteúdo; declarada como RISK_XSS e RISK_DATALOSS). Por padrão, só o papel de gerente a possui; atribua-a apenas a papéis que possam colocar marcação arbitrária diante de todos os visitantes.';
+$string['page:managecategorypages'] = 'Criar e editar as páginas personalizadas que pertencem a uma categoria de cursos. Quem tem esta permissão edita páginas apenas nas categorias em que ela foi concedida; as páginas do site continuam sob \'Adicionar e editar páginas personalizadas do site\'. Declarada como RISK_SPAM porque a página carrega texto escrito pelo autor, e como RISK_DATALOSS porque quem a possui esvazia a lixeira da categoria.';
 $string['page:publishcategorypages'] = 'Publicar uma página de categoria para visitantes não autenticados. Propositalmente separada da edição: escrever uma página e colocá-la diante da web aberta são atos diferentes, e um papel pode merecer confiança para um e não para o outro. Declarada agora e aplicada pela verificação de publicação que vem a seguir.';
 $string['page_content_description'] = 'Informe aqui o conteúdo da página.';
 $string['page_name'] = 'Título da página';
+$string['pagechangedwhilesaving'] = 'Esta página foi movida ou excluída enquanto você a salvava. Abra-a de novo pela lista de páginas e refaça suas alterações.';
 $string['pagedate_description'] = 'Selecione a data em que esta página será publicada — uma data no futuro restringe o acesso até essa data.';
 $string['pagedate_description_help'] = 'Selecione a data de publicação desta página — o acesso fica restrito até a data indicada.';
 $string['pagename_placeholder'] = 'Informe o nome da página';

@@ -170,5 +170,15 @@ function xmldb_local_page_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026102900, 'local', 'page');
     }
 
+    if ($oldversion < 2026120200) {
+        // The course creator archetype no longer grants local/page:addpages, which lets its holder put
+        // unclean HTML and head markup on every visitor's page. An archetype reaches new installs
+        // only, so the allow older installs gave those roles at the system context is removed here;
+        // any other permission or context a site set is left alone.
+        local_page_upgrade_revoke_coursecreator_addpages();
+
+        upgrade_plugin_savepoint(true, 2026120200, 'local', 'page');
+    }
+
     return true;
 }

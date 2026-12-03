@@ -34,7 +34,8 @@ namespace local_page\local;
  *
  * Every method that takes a context acts only on a page stored in that context, so the caller's
  * capability check in that context is the check for the page. The scripts check the capability; this
- * class checks the context, the deleted flag and nothing else, and writes no output.
+ * class checks the context, the deleted flag and, on a restore, the publishing gate the save path
+ * applies, and writes no output.
  *
  * @package    local_page
  * @copyright  2026 Anderson Blaine
@@ -89,7 +90,8 @@ final class bin {
      * page of the context took that address meanwhile, that page keeps it and the restored one gets
      * the first free -<id> form, the way a page arriving from another category does. The decision and
      * the write happen under the lock the editor's save takes, so no save can take the address in
-     * between.
+     * between. The page's audience meets local_page_apply_publish_gate() as a save would: a category
+     * page restored by somebody without local/page:publishcategorypages is for logged-in users only.
      *
      * @param int $pageid Page id
      * @param \core\context $context Context the caller checked its capability in
@@ -99,7 +101,9 @@ final class bin {
      *     while a save holds the lock
      */
     public static function restore(int $pageid, \core\context $context): \stdClass {
-        global $DB;
+        global $CFG, $DB;
+
+        require_once($CFG->dirroot . '/local/page/lib.php');
 
         $contextid = scope::stored_contextid($context);
 
@@ -113,18 +117,23 @@ final class bin {
                 'id' => $pageid,
                 'contextid' => $contextid,
                 'deleted' => 1,
-            ], 'id, pagename, menuname');
+            ], 'id, pagename, menuname, onlyloggedin');
             if (!$row) {
                 throw new \moodle_exception('pagenotfound', 'local_page');
             }
 
             $wanted = slug::restored_name((string) $row->menuname, $pageid);
             $menuname = slug::unique_in_context($wanted, $pageid, $contextid);
+            // A restore puts the page back in front of its audience, so it meets the save path's
+            // publishing gate with the restoring user: a page a publisher left public comes back for
+            // logged-in users only when its restorer may not publish.
+            $audience = local_page_apply_publish_gate((object) ['onlyloggedin' => (int) $row->onlyloggedin], $context);
             $DB->update_record('local_page', (object) [
                 'id' => $pageid,
                 'deleted' => 0,
                 'timedeleted' => 0,
                 'menuname' => $menuname,
+                'onlyloggedin' => (int) $audience->onlyloggedin,
             ]);
         } finally {
             $lock->release();

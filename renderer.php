@@ -153,11 +153,11 @@ class local_page_renderer extends plugin_renderer_base {
          * without a renderer.
          */
         $iscategory = \local_page\local\scope::is_category($page);
-        $pagecontent = local_page_render_content($page, (string) $this->adduserdata($page->pagecontent));
+        $pagecontent = local_page_render_content($page, $this->placeholders($page, (string) $page->pagecontent));
         // Add content HTML if available (raw HTML content). Avoid PHP empty() — it treats "0" as empty.
         $contenthtml = '';
         if ($page->contenthtml !== null && $page->contenthtml !== '') {
-            $contenthtml = $this->adduserdata($page->contenthtml);
+            $contenthtml = $this->placeholders($page, (string) $page->contenthtml);
             /*
              * In a category the raw block is not raw: it goes through the same call as the editor
              * content, so it is cleaned on the same terms and filtered as well. A site-wide page
@@ -176,10 +176,35 @@ class local_page_renderer extends plugin_renderer_base {
     }
 
     /**
+     * One stored HTML field of a page with the reader's placeholders substituted where the page allows it.
+     *
+     * Never on a category page. The substitution runs before the text is cleaned, because the cleaner
+     * percent-encodes the braces of a placeholder inside an attribute, so the reader's own values
+     * would land in whatever the author wrote around them: an image whose address carries {email}
+     * sends every reader's address to the author's server with no script at all. A category page's
+     * author holds local/page:managecategorypages, which carries no RISK_XSS, and is not trusted
+     * with that. A site-wide page's author holds local/page:addpages (RISK_XSS), who could take the
+     * same values with a script anyway, so those pages keep the feature.
+     *
+     * @param object $page Row from {local_page} (stdClass) or {@see \local_page\custompage}
+     * @param string $text The field's stored text
+     * @return string The text, substituted for a site-wide page and untouched for a category page
+     * @throws \dml_missing_record_exception When the row's stored context id names no context
+     */
+    private function placeholders(object $page, string $text): string {
+        if (\local_page\local\scope::is_category($page)) {
+            return $text;
+        }
+
+        return $this->adduserdata($text);
+    }
+
+    /**
      * Replaces user data placeholders in content with actual user information
      *
      * Only an explicit allow-list of placeholders is supported (e.g. {firstname}, {email});
      * Logged-out and guest sessions use {@see guest_user()} (configured via $CFG->siteguest), never a hard-coded user id.
+     * The text is read once, so a value that itself spells a placeholder is written as it is.
      *
      * @param string $data The content containing user data placeholders
      * @return string The content with placeholders replaced with actual user data
@@ -198,21 +223,16 @@ class local_page_renderer extends plugin_renderer_base {
             }
         }
 
+        $replacements = [];
         foreach ($allowedfields as $key) {
             if (!isset($usr->$key) || !is_scalar($usr->$key)) {
                 continue;
             }
-            $placeholder = '{' . $key . '}';
-            if (strpos($data, $placeholder) !== false) {
-                $data = str_replace($placeholder, s($usr->$key), $data);
-            }
+            $replacements['{' . $key . '}'] = s($usr->$key);
         }
+        $replacements['{fullname}'] = s(fullname($usr));
 
-        if (strpos($data, '{fullname}') !== false) {
-            $data = str_replace('{fullname}', s(fullname($usr)), $data);
-        }
-
-        return $data;
+        return strtr((string) $data, $replacements);
     }
 
     /**
@@ -237,13 +257,15 @@ class local_page_renderer extends plugin_renderer_base {
             /*
              * Re-check before anything is written: the id travels in a hidden field and the row may
              * have been deleted since the form was rendered. The id written below comes from the
-             * returned row, never from the post. For an existing page the posted context is then
-             * discarded in favour of the stored row's (local_page_save_target_context()), so a
-             * hidden field cannot move a page between contexts.
+             * returned row, never from the post. The context is never the posted one either: an
+             * existing page is written in its stored row's context (local_page_save_target_context()),
+             * and a new page in the context this form was built for, which edit.php derived from
+             * its own URL and checked the capability in. The hidden contextid travels through the
+             * browser, and honouring it would create a page in a category the form never named.
              */
-            $postedcontextid = (int) ($data->contextid ?? 0);
-            $editable = local_page_require_editable_page((int) $data->id, $postedcontextid);
-            $writecontext = local_page_save_target_context($editable, $postedcontextid);
+            $formcontextid = \local_page\local\scope::stored_contextid($formcontext);
+            $editable = local_page_require_editable_page((int) $data->id, $formcontextid);
+            $writecontext = local_page_save_target_context($editable, $formcontextid);
             $iscategory = $writecontext->contextlevel == CONTEXT_COURSECAT;
             $itemid = (int) ($editable->id ?? 0);
 
@@ -265,22 +287,9 @@ class local_page_renderer extends plugin_renderer_base {
             /*
              * Where the embedded files live: see pages_edit_product_form::pagecontent_itemid(). A
              * new page has no id yet, so its text is stored raw and rewritten right after the
-             * insert, below.
+             * insert, below. An existing page's files are written inside the lock, below.
              */
             $newpage = $itemid <= 0;
-            if ($newpage) {
-                $savedpagecontent = $pagecontenttext;
-            } else {
-                $savedpagecontent = file_save_draft_area_files(
-                    $draftitemid,
-                    $writecontext->id,
-                    'local_page',
-                    'pagecontent',
-                    $itemid,
-                    ['subdirs' => true],
-                    $pagecontenttext
-                );
-            }
 
             $data->pagedata = '';
 
@@ -308,7 +317,7 @@ class local_page_renderer extends plugin_renderer_base {
             $recordpage->hidetitle = $data->hidetitle;
             $recordpage->contenthtml = $data->contenthtml;
 
-            $recordpage->pagecontent = $savedpagecontent;
+            $recordpage->pagecontent = $pagecontenttext;
 
             // The context the page belongs to, in the stored convention (0 is the system scope).
             $recordpage->contextid = \local_page\local\scope::stored_contextid($writecontext);
@@ -337,6 +346,22 @@ class local_page_renderer extends plugin_renderer_base {
             }
 
             try {
+                /*
+                 * The row and its context were read before the lock. A category delete that moves
+                 * pages to the parent ({@see \local_page\local\lifecycle::category_moved()}) writes
+                 * under this same lock, so a save that waited for it would otherwise put the page back
+                 * in the context it just left and write its files there. Read the row again: still
+                 * live, still where the capability was asked. A move to the bin takes no lock; one
+                 * made before this point is refused here, one made after it keeps the row deleted,
+                 * since the save writes no deleted flag.
+                 */
+                if (!$newpage) {
+                    $current = $DB->get_record('local_page', ['id' => $itemid, 'deleted' => 0], 'id, contextid');
+                    if (!$current || (int) $current->contextid !== (int) $recordpage->contextid) {
+                        throw new \moodle_exception('pagechangedwhilesaving', 'local_page');
+                    }
+                }
+
                 if (
                     $recordpage->menuname !== ''
                     && \local_page\local\slug::is_taken(
@@ -346,6 +371,23 @@ class local_page_renderer extends plugin_renderer_base {
                     )
                 ) {
                     throw new \moodle_exception('menuname_taken', 'local_page');
+                }
+
+                /*
+                 * Only now, with the lock held and the slug re-checked: the save makes the live area
+                 * equal to the draft, so a save refused above must not have touched it, or the page
+                 * would keep its old text over files that text no longer finds.
+                 */
+                if (!$newpage) {
+                    $recordpage->pagecontent = file_save_draft_area_files(
+                        $draftitemid,
+                        $writecontext->id,
+                        'local_page',
+                        'pagecontent',
+                        $itemid,
+                        ['subdirs' => true],
+                        $pagecontenttext
+                    );
                 }
 
                 $result = $page->update($recordpage);
