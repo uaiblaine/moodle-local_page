@@ -63,7 +63,9 @@ use local_page\custompage;
  * order above runs where the redirect lands. The ?id= address ({@see legacy()}) can only redirect
  * after the page's own rules and the public predicate have answered, because the redirect spells
  * the page's slug, and handing a slug to a visitor the page is withheld from would tell them what
- * the id names.
+ * the id names. On that address a visitor who may not read what was asked for meets the same login
+ * refusal whatever the reason (no such id, a deleted page, a withheld site-wide or category page),
+ * so the answer never says which ids name a page.
  *
  * No require_login() for the page itself, anywhere. This plugin serves pages to visitors who are not
  * logged in on a site that keeps $CFG->forcelogin on: forcelogin is not an ambient gate but a set of
@@ -202,7 +204,11 @@ final class request {
      * predicate is then applied after the lookup — through local_page_user_can_view_page(), the rule
      * the file route shares — because the id is all this address carries and the category is only
      * known once the row is read. That is unavoidable for an id address and is the one place the
-     * order of {@see category()} does not hold.
+     * order of {@see category()} does not hold. What keeps the lookup from answering for the database
+     * is that a visitor gets one answer for everything they may not read: the login refusal, for an
+     * id that names nothing, a deleted page, an id of 0 or less, an unknown menuname, and a withheld
+     * page of either kind. A 200 for some of those and a redirect for the others would let an
+     * anonymous client sort the ids into category pages, site-wide pages and nothing.
      *
      * While the router is configured, a category page this viewer may read is answered with a 303 to
      * its routed address instead of being rendered here. The redirect comes after the rules and the
@@ -228,16 +234,17 @@ final class request {
         }
 
         /*
-         * The page's own rules, which for a category page include the public predicate. A category
-         * page withheld from a visitor, by the predicate or by its own rules, meets the same refusal
-         * as at its category address; a site-wide page the viewer may not read renders the "no access"
-         * page, for visitors too.
+         * The page's own rules, which for a category page include the public predicate. A visitor
+         * they withhold the page from meets the login refusal, and so does a visitor whose id or
+         * menuname names no live page: the placeholder has no id, and the rule lets nobody read it.
+         * One answer for every reason, so the answer does not say what the id names.
          */
         $canview = local_page_user_can_view_page($page, $predicate);
-        $iscategory = (int) $page->id > 0 && scope::is_category($page);
-        if ($iscategory && publicaccess::is_visitor() && !$canview) {
+        if (!$canview && publicaccess::is_visitor()) {
             return self::refuse($url);
         }
+
+        $iscategory = (int) $page->id > 0 && scope::is_category($page);
 
         /*
          * A category page withheld from a logged-in user gets the placeholder in the system context, as

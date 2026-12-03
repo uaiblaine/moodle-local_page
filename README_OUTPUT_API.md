@@ -127,7 +127,9 @@ theme/mytheme/templates/local_page/page_card.mustache
 - `editurl`: Edit page URL
 - `pageurl`: Standard page URL
 - `viewurl`: View page URL
-- `deleteurl`: Delete page URL
+- `deleteurl`: Address the delete form posts to (`pages.php`, no query string)
+- `sesskey`: Session key the delete form posts in its body
+- `deletecontextid`: Context id the delete form posts for a category page; 0 for a site-wide page
 - `menuname`: Menu name (optional)
 - `friendlyurl`: Friendly URL (optional)
 

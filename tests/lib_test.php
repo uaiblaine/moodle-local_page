@@ -57,6 +57,8 @@ require_once($CFG->dirroot . '/local/page/lib.php');
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversFunction('local_page_user_can_view_page')]
+#[CoversFunction('local_page_access_level_allows')]
+#[CoversFunction('local_page_pagecontent_forcedownload')]
 #[CoversFunction('local_page_publish_window_is_open')]
 #[CoversFunction('local_page_ogimage_is_servable')]
 #[CoversFunction('local_page_require_editable_page')]
@@ -101,6 +103,27 @@ final class lib_test extends \advanced_testcase {
         $this->getDataGenerator()->create_role_capability(
             $roleid,
             [$capability => 'allow'],
+            $context
+        );
+        role_assign($roleid, $user->id, $context->id);
+        accesslib_clear_all_caches_for_unit_testing();
+
+        return $user;
+    }
+
+    /**
+     * A fresh user holding every one of several capabilities, at one context and nowhere else.
+     *
+     * @param array $capabilities Capability names, each granted allow
+     * @param \core\context $context Context to grant and assign the role at.
+     * @return \stdClass The user record.
+     */
+    private function user_holding_all_at(array $capabilities, \core\context $context): \stdClass {
+        $user = $this->getDataGenerator()->create_user();
+        $roleid = $this->getDataGenerator()->create_role();
+        $this->getDataGenerator()->create_role_capability(
+            $roleid,
+            array_fill_keys($capabilities, 'allow'),
             $context
         );
         role_assign($roleid, $user->id, $context->id);
@@ -368,11 +391,11 @@ final class lib_test extends \advanced_testcase {
     }
 
     /**
-     * Several access levels are an OR list, and each entry is trimmed.
+     * Several positive access level entries are an OR list, and each entry is trimmed.
      *
      * @return void
      */
-    public function test_access_levels_are_an_or_list_of_trimmed_entries(): void {
+    public function test_positive_access_level_entries_are_an_or_list_of_trimmed_entries(): void {
         $this->resetAfterTest();
 
         /*
@@ -391,29 +414,102 @@ final class lib_test extends \advanced_testcase {
     }
 
     /**
-     * A negation-only access level currently admits everybody.
+     * A positive and a negated entry admit only somebody who holds the one and not the other.
+     *
+     * The rule the field's help states: holding any one positive entry is required, holding any
+     * negated entry refuses, and the order of the entries means nothing. The capabilities are read
+     * capabilities, so a guest or an anonymous visitor could hold them if a role gave them; nothing
+     * does here, so they are refused by the positive half. The user holding the positive capability
+     * alone is the control that the list admits anybody at all.
      *
      * @return void
      */
-    public function test_a_negation_only_access_level_currently_grants_everyone(): void {
+    public function test_a_positive_and_a_negated_entry_admit_only_holders_of_the_one_without_the_other(): void {
+        global $CFG;
+
+        $this->resetAfterTest();
+        $CFG->forcelogin = 0;
+        $system = \context_system::instance();
+
+        $allowed = 'moodle/site:viewparticipants';
+        $excluded = 'moodle/site:viewreports';
+        $pages = [
+            'positive first' => $this->pages()->create_page(['accesslevel' => "{$allowed}, !{$excluded}"]),
+            'negated first' => $this->pages()->create_page(['accesslevel' => "!{$excluded}, {$allowed}"]),
+        ];
+
+        $holder = $this->user_holding_at($allowed, $system);
+        $both = $this->user_holding_all_at([$allowed, $excluded], $system);
+        $plain = $this->getDataGenerator()->create_user();
+
+        foreach ($pages as $label => $page) {
+            $this->setUser(null);
+            $this->assertFalse(\local_page_user_can_view_page($page), "{$label}: anonymous visitor");
+
+            $this->setGuestUser();
+            $this->assertFalse(\local_page_user_can_view_page($page), "{$label}: guest");
+
+            $this->setUser($plain);
+            $this->assertFalse(\local_page_user_can_view_page($page), "{$label}: user holding neither");
+
+            $this->setUser($holder);
+            $this->assertTrue(\local_page_user_can_view_page($page), "{$label}: control, holding the positive one only");
+
+            $this->setUser($both);
+            $this->assertFalse(\local_page_user_can_view_page($page), "{$label}: holding both");
+        }
+    }
+
+    /**
+     * An empty entry names no capability, so it reaches no capability check and changes no answer.
+     *
+     * has_capability() answers an empty name with a debugging notice and false. A trailing comma
+     * would otherwise send one to every reader of the page, and a bare "!" stood for a negated
+     * capability that nobody holds.
+     *
+     * @return void
+     */
+    public function test_an_empty_access_level_entry_is_skipped(): void {
+        $this->resetAfterTest();
+        $system = \context_system::instance();
+
+        $positive = [
+            'trailing comma' => $this->pages()->create_page(['accesslevel' => 'moodle/site:viewparticipants,']),
+            'leading comma' => $this->pages()->create_page(['accesslevel' => ', moodle/site:viewparticipants']),
+            'bare negation' => $this->pages()->create_page(['accesslevel' => 'moodle/site:viewparticipants, !']),
+        ];
+        $negated = $this->pages()->create_page(['accesslevel' => '!moodle/site:viewreports,']);
+
+        $this->setUser($this->user_holding_at('moodle/site:viewparticipants', $system));
+        foreach ($positive as $label => $page) {
+            $this->assertTrue(\local_page_user_can_view_page($page), "{$label}: holder of the capability");
+        }
+        $this->assertTrue(\local_page_user_can_view_page($negated), 'negation and an empty entry: holding none of them');
+        $this->assertDebuggingNotCalled();
+
+        // Control: the named capability still restricts the page, so the entries were read at all.
+        $this->setUser($this->getDataGenerator()->create_user());
+        foreach ($positive as $label => $page) {
+            $this->assertFalse(\local_page_user_can_view_page($page), "{$label}: user without the capability");
+        }
+        $this->assertDebuggingNotCalled();
+    }
+
+    /**
+     * A negation-only access level admits everybody who holds none of the negated capabilities.
+     *
+     * The edit form refuses such a list (pages_edit_product_form::validation()), but rows stored
+     * before it did are read as they are: "everyone except holders of these", which takes in every
+     * visitor, anonymous ones included.
+     *
+     * @return void
+     */
+    public function test_a_negation_only_access_level_admits_whoever_holds_none_of_them(): void {
         global $CFG;
 
         $this->resetAfterTest();
 
-        /*
-         * '!moodle/site:config' reads as "everyone except site administrators",
-         * and that is what the loop does: it starts at $canaccess = false and a
-         * negated entry flips it to true for anyone who does NOT hold the
-         * capability. Since an administrator already returned true further up,
-         * the entry ends up granting the page to every visitor there is,
-         * anonymous ones included.
-         *
-         * These assertions record the current behaviour, not the desired one.
-         * The edit form refuses an access level made only of negations
-         * (pages_edit_product_form::validation()), but the predicate reads a
-         * stored row as it is, however it was written.
-         */
-        $page = $this->pages()->create_page(['accesslevel' => '!moodle/site:config']);
+        $page = $this->pages()->create_page(['accesslevel' => '!moodle/site:viewreports']);
 
         $CFG->forcelogin = 0;
         $this->setUser(null);
@@ -425,19 +521,16 @@ final class lib_test extends \advanced_testcase {
         $this->setUser($this->getDataGenerator()->create_user());
         $this->assertTrue(\local_page_user_can_view_page($page), 'plain user');
 
-        /*
-         * The administrator gets in by the site:config short-circuit above the
-         * access-level loop, not by this rule.
-         */
+        // A holder of the negated capability is turned away: the negation is read, not ignored.
+        $this->setUser($this->user_holding('moodle/site:viewreports'));
+        $this->assertFalse(\local_page_user_can_view_page($page), 'holder of the negated capability');
+
+        // The administrator gets in by the site:config short-circuit above the access level.
         $this->setAdminUser();
         $this->assertTrue(\local_page_user_can_view_page($page), 'admin');
 
-        /*
-         * Control: the same capability written WITHOUT the negation refuses the
-         * same anonymous visitor, so the four assertions above are the negation
-         * branch and not an access level being ignored altogether.
-         */
-        $positive = $this->pages()->create_page(['accesslevel' => 'moodle/site:config']);
+        // Control: the same capability written without the negation refuses the anonymous visitor.
+        $positive = $this->pages()->create_page(['accesslevel' => 'moodle/site:viewreports']);
         $this->setUser(null);
         $this->assertFalse(\local_page_user_can_view_page($positive), 'anonymous, positive entry');
     }
@@ -512,20 +605,71 @@ final class lib_test extends \advanced_testcase {
      * @param string $filearea The file area: pagecontent or ogimage.
      * @param array $args The path after the file area: item id, optional segments, file name.
      * @param string $content The bytes of the file the route would send, whose content hash is the ETag.
+     * @param bool $forcedownload What the address asks for, as pluginfile.php reads ?forcedownload=.
      * @return bool|null False for a refusal, null for a file sent.
      */
-    private function ask_file_route(\core\context $context, string $filearea, array $args, string $content): ?bool {
+    private function ask_file_route(
+        \core\context $context,
+        string $filearea,
+        array $args,
+        string $content,
+        bool $forcedownload = false
+    ): ?bool {
         $_SERVER['HTTP_IF_NONE_MATCH'] = '"' . sha1($content) . '"';
         set_error_handler(
             static fn (int $errno, string $errstr): bool => str_starts_with($errstr, 'Cannot modify header information'),
             E_WARNING
         );
         try {
-            return \local_page_pluginfile(null, null, $context, $filearea, $args, false, ['dontdie' => true]);
+            return \local_page_pluginfile(null, null, $context, $filearea, $args, $forcedownload, ['dontdie' => true]);
         } finally {
             restore_error_handler();
             unset($_SERVER['HTTP_IF_NONE_MATCH']);
         }
+    }
+
+    /**
+     * Ask the file route for a file that must be sent, and say whether it went out as a download.
+     *
+     * The disposition header cannot be read back in a CLI process (headers_list() is empty there),
+     * so the probe reads the one other thing core's send_file() does for an attachment only: it calls
+     * \core_form\util::form_download_complete(), which, for a request that looks like a posted
+     * QuickForm, calls sesskey(), and sesskey() mints a key when the session has none. So the key is
+     * removed, the QuickForm marker posted, and a key present afterwards means the file was sent as
+     * an attachment. The probe first shows that a request without the marker mints no key on the same
+     * path, so nothing else on it can pass for a download.
+     *
+     * @param \core\context $context Context the file is asked through.
+     * @param array $args The path after the file area: item id, file name.
+     * @param string $content The bytes of the file the route would send.
+     * @param bool $forcedownload What the address asks for.
+     * @return bool True when the file was sent as a download, false when it was sent inline.
+     */
+    private function sent_as_download(\core\context $context, array $args, string $content, bool $forcedownload): bool {
+        global $USER;
+
+        /*
+         * The path itself may mint a key the first time a test walks it (the category read rule does,
+         * through core's category cache), which would read as a download. Walk it once without the
+         * marker, then show a second walk without the marker mints nothing: only then does a key
+         * after the marked request belong to the download.
+         */
+        unset($USER->sesskey);
+        $this->assertNull($this->ask_file_route($context, 'pagecontent', $args, $content, $forcedownload), 'warm-up: sent');
+        unset($USER->sesskey);
+        $this->assertNull($this->ask_file_route($context, 'pagecontent', $args, $content, $forcedownload), 'control: sent');
+        $this->assertTrue(empty($USER->sesskey), 'control: the path mints no session key by itself');
+
+        unset($USER->sesskey);
+        $_POST['_qf__local_page_download_probe'] = 1;
+        try {
+            $answer = $this->ask_file_route($context, 'pagecontent', $args, $content, $forcedownload);
+        } finally {
+            unset($_POST['_qf__local_page_download_probe']);
+        }
+        $this->assertNull($answer, 'the file is sent');
+
+        return !empty($USER->sesskey);
     }
 
     /**
@@ -534,9 +678,15 @@ final class lib_test extends \advanced_testcase {
      * @param int $contextid Context to store it in.
      * @param int $itemid Item id: the id of the page the file belongs to.
      * @param string $filename File name to store.
+     * @param string $content The file's bytes.
      * @return void
      */
-    private function store_pagecontent_file(int $contextid, int $itemid, string $filename): void {
+    private function store_pagecontent_file(
+        int $contextid,
+        int $itemid,
+        string $filename,
+        string $content = 'not really a png'
+    ): void {
         get_file_storage()->create_file_from_string(
             [
                 'contextid' => $contextid,
@@ -546,7 +696,7 @@ final class lib_test extends \advanced_testcase {
                 'filepath' => '/',
                 'filename' => $filename,
             ],
-            'not really a png'
+            $content
         );
     }
 
@@ -634,32 +784,226 @@ final class lib_test extends \advanced_testcase {
     }
 
     /**
-     * Restrictions on the reader leave the image servable; the viewer predicate is the control.
+     * The image of a page reaches only somebody who may read the page.
      *
-     * This is the difference the gate exists to express: a scraper fetching an og:image is
-     * anonymous, and the og:image tag is only registered for a viewer who passed
-     * local_page_user_can_view_page() ({@see local_page_ogimage_is_servable()}). The control shows
-     * the same rows refused by the viewer predicate to the same anonymous visitor.
+     * Each page is live and inside its window, so the state half (local_page_ogimage_is_servable())
+     * answers true for all of them, and every refusal below is the reader half's. Each refusal sits
+     * beside the same image served to a reader the page admits, and a page with no restriction on
+     * the reader is still served to an anonymous visitor: the gate is the page's rule, not a login.
      *
      * @return void
      */
-    public function test_the_ogimage_gate_ignores_restrictions_on_the_reader(): void {
+    public function test_the_ogimage_route_serves_an_image_only_to_a_reader_of_its_page(): void {
         global $CFG;
 
         $this->resetAfterTest();
+        $CFG->forcelogin = 0;
 
-        $restricted = [
-            'logged in only' => $this->pages()->create_page(['onlyloggedin' => 1]),
-            'capability restricted' => $this->pages()->create_page(['accesslevel' => 'moodle/site:config']),
-        ];
+        $system = \context_system::instance();
+        $png = $this->ogimage_png();
+        $open = $this->pages()->create_page();
+        $loggedin = $this->pages()->create_page(['onlyloggedin' => 1]);
+        $restricted = $this->pages()->create_page(['accesslevel' => 'moodle/site:viewparticipants']);
+        foreach ([$open, $loggedin, $restricted] as $page) {
+            $this->store_ogimage((int) $page->id, 'og.png');
+            $this->assertTrue(\local_page_ogimage_is_servable($page), 'control: the state half lets it through');
+        }
+        $ask = fn (\stdClass $page): ?bool => $this->ask_ogimage_route($system, [(int) $page->id, sha1($png), 'og.png'], $png);
 
-        $CFG->forcelogin = 1;
         $this->setUser(null);
+        $this->assertNull($ask($open), 'anonymous: a page anybody may read');
+        $this->assertFalse($ask($loggedin), 'anonymous: a page for logged-in users');
+        $this->assertFalse(
+            $this->ask_ogimage_route($system, [(int) $loggedin->id, 'og.png'], $png),
+            'anonymous: a page for logged-in users, at the flat address'
+        );
+        $this->assertFalse($ask($restricted), 'anonymous: a page with an access level');
 
-        foreach ($restricted as $label => $page) {
-            $this->assertTrue(\local_page_ogimage_is_servable($page), "ogimage: {$label}");
-            // Control: the reader-facing predicate refuses this very row to this very visitor.
-            $this->assertFalse(\local_page_user_can_view_page($page), "viewer: {$label}");
+        $this->setGuestUser();
+        $this->assertFalse($ask($loggedin), 'guest: a page for logged-in users');
+
+        $this->setUser($this->getDataGenerator()->create_user());
+        $this->assertNull($ask($loggedin), 'control: a logged-in user, a page for logged-in users');
+        $this->assertFalse($ask($restricted), 'a user without the capability');
+
+        $this->setUser($this->user_holding('moodle/site:viewparticipants'));
+        $this->assertNull($ask($restricted), 'control: a holder of the capability');
+    }
+
+    /**
+     * A category page's image is refused to a visitor while its category is not public.
+     *
+     * The real predicate runs, as the route calls it: on a site without local_unlistedcourses the
+     * adapter fails closed, and where it is installed a fresh category is not public. A logged-in
+     * user reading the same image through the same context is the control.
+     *
+     * @return void
+     */
+    public function test_a_category_pages_image_is_refused_to_a_visitor_outside_a_public_category(): void {
+        global $CFG;
+
+        $this->resetAfterTest();
+        $CFG->forcelogin = 0;
+        $predicate = \local_page\local\publicaccess::PREDICATE;
+        if (class_exists($predicate)) {
+            // Memoised per category id for the request, and ids repeat between tests.
+            $predicate::reset_caches();
+        }
+
+        $categoryid = (int) $this->getDataGenerator()->create_category()->id;
+        $context = \core\context\coursecat::instance($categoryid);
+        $page = $this->pages()->create_category_page($categoryid);
+        $this->store_ogimage((int) $page->id, 'og.png', (int) $context->id);
+        $png = $this->ogimage_png();
+        $args = [(int) $page->id, sha1($png), 'og.png'];
+        $this->assertTrue(\local_page_ogimage_is_servable($page), 'control: the state half lets it through');
+
+        $this->setUser(null);
+        $this->assertFalse($this->ask_ogimage_route($context, $args, $png), 'anonymous visitor');
+
+        $this->setGuestUser();
+        $this->assertFalse($this->ask_ogimage_route($context, $args, $png), 'guest');
+
+        $this->setUser($this->getDataGenerator()->create_user());
+        $this->assertNull($this->ask_ogimage_route($context, $args, $png), 'control: a logged-in user');
+    }
+
+    /**
+     * An item id segment that is not all digits is refused, not cast to the page id it starts with.
+     *
+     * @return void
+     */
+    public function test_the_ogimage_route_refuses_an_item_id_that_is_not_digits(): void {
+        $this->resetAfterTest();
+
+        $system = \context_system::instance();
+        $page = $this->pages()->create_page();
+        $this->store_ogimage((int) $page->id, 'og.png');
+        $png = $this->ogimage_png();
+
+        // Control: the image is served under its own id.
+        $this->assertNull($this->ask_ogimage_route($system, [(string) $page->id, 'og.png'], $png));
+
+        foreach ([$page->id . 'x', $page->id . '.0', ' ' . $page->id, '-' . $page->id] as $itemid) {
+            $this->assertFalse($this->ask_ogimage_route($system, [$itemid, 'og.png'], $png), "item id '{$itemid}'");
+        }
+    }
+
+    /**
+     * A page file's item id segment that is not all digits is refused, not cast to the page id it starts with.
+     *
+     * @return void
+     */
+    public function test_the_pagecontent_route_refuses_an_item_id_that_is_not_digits(): void {
+        $this->resetAfterTest();
+
+        $system = \context_system::instance();
+        $page = $this->pages()->create_page();
+        $this->store_pagecontent_file((int) $system->id, (int) $page->id, 'notes.txt', 'Notes');
+        $this->setUser($this->getDataGenerator()->create_user());
+
+        // Control: the file is served under its own id.
+        $this->assertNull($this->ask_file_route($system, 'pagecontent', [(string) $page->id, 'notes.txt'], 'Notes'));
+
+        foreach ([$page->id . 'x', $page->id . '.0', ' ' . $page->id, '-' . $page->id] as $itemid) {
+            $this->assertFalse(
+                $this->ask_file_route($system, 'pagecontent', [$itemid, 'notes.txt'], 'Notes'),
+                "item id '{$itemid}'"
+            );
+        }
+    }
+
+    /**
+     * A category page's embedded file is always sent as a download; a site page's follows the address.
+     *
+     * A category author does not hold RISK_XSS and the editor takes any file type, so an HTML file
+     * shown inline would run its script on this site for every reader. The site page is the control
+     * twice over: the same kind of file goes out inline when the address does not ask for a
+     * download, which shows nothing else on the path makes the probe answer true, and it goes out as
+     * a download when the address asks, which shows the probe can see one.
+     *
+     * @return void
+     */
+    public function test_a_category_pages_file_is_always_sent_as_a_download(): void {
+        $this->resetAfterTest();
+
+        $html = '<script>alert(document.cookie)</script>';
+        $categoryid = (int) $this->getDataGenerator()->create_category()->id;
+        $categorycontext = \core\context\coursecat::instance($categoryid);
+        $categorypage = $this->pages()->create_category_page($categoryid);
+        $this->store_pagecontent_file((int) $categorycontext->id, (int) $categorypage->id, 'evil.html', $html);
+
+        $system = \context_system::instance();
+        $sitepage = $this->pages()->create_page();
+        $this->store_pagecontent_file((int) $system->id, (int) $sitepage->id, 'page.html', $html);
+
+        $this->setUser($this->getDataGenerator()->create_user());
+
+        $this->assertTrue(
+            $this->sent_as_download($categorycontext, [(int) $categorypage->id, 'evil.html'], $html, false),
+            'a category page\'s file, the address asking for nothing'
+        );
+        $this->assertTrue(
+            $this->sent_as_download($categorycontext, [(int) $categorypage->id, 'evil.html'], $html, true),
+            'a category page\'s file, the address asking for a download'
+        );
+
+        $this->assertFalse(
+            $this->sent_as_download($system, [(int) $sitepage->id, 'page.html'], $html, false),
+            'control: a site page\'s file goes out inline'
+        );
+        $this->assertTrue(
+            $this->sent_as_download($system, [(int) $sitepage->id, 'page.html'], $html, true),
+            'control: the probe sees a download the address asked for'
+        );
+    }
+
+    /**
+     * The download decision itself: always for a category page, the address's choice for a site page.
+     *
+     * @return void
+     */
+    public function test_the_download_decision_follows_the_pages_context(): void {
+        $this->resetAfterTest();
+
+        $categorypage = $this->pages()->create_category_page((int) $this->getDataGenerator()->create_category()->id);
+        $sitepage = $this->pages()->create_page();
+
+        $this->assertTrue(\local_page_pagecontent_forcedownload($categorypage, false));
+        $this->assertTrue(\local_page_pagecontent_forcedownload($categorypage, true));
+        $this->assertFalse(\local_page_pagecontent_forcedownload($sitepage, false));
+        $this->assertTrue(\local_page_pagecontent_forcedownload($sitepage, true));
+    }
+
+    /**
+     * An H5P file is handed to core's embed page whatever the case of its extension.
+     *
+     * Under PHPUnit redirect() throws redirecterrordetected, which is how the hand-over is seen. A
+     * file with any other extension is served, which is the control that the route reached the file.
+     *
+     * @return void
+     */
+    public function test_an_h5p_file_is_handed_to_the_embed_page_whatever_the_case_of_its_extension(): void {
+        $this->resetAfterTest();
+
+        $system = \context_system::instance();
+        $page = $this->pages()->create_page();
+        foreach (['lower.h5p', 'upper.H5P', 'mixed.H5p', 'body.png'] as $filename) {
+            $this->store_pagecontent_file((int) $system->id, (int) $page->id, $filename, "bytes of {$filename}");
+        }
+
+        $this->assertNull(
+            $this->ask_file_route($system, 'pagecontent', [(int) $page->id, 'body.png'], 'bytes of body.png'),
+            'control: another file is served'
+        );
+
+        foreach (['lower.h5p', 'upper.H5P', 'mixed.H5p'] as $filename) {
+            try {
+                $this->ask_file_route($system, 'pagecontent', [(int) $page->id, $filename], "bytes of {$filename}");
+                $this->fail("{$filename}: was not handed to the embed page");
+            } catch (\moodle_exception $e) {
+                $this->assertSame('redirecterrordetected', $e->errorcode, $filename);
+            }
         }
     }
 
@@ -743,10 +1087,14 @@ final class lib_test extends \advanced_testcase {
     /**
      * The hashed address meets the same gates as the flat one: publication state and context.
      *
+     * Read as an administrator, whom the read rule admits to every page: a draft is then refused by
+     * the publication gate alone, which is the gate this test is about.
+     *
      * @return void
      */
     public function test_the_hashed_ogimage_address_meets_the_same_gates(): void {
         $this->resetAfterTest();
+        $this->setAdminUser();
 
         $system = \context_system::instance();
         $category = $this->getDataGenerator()->create_category();

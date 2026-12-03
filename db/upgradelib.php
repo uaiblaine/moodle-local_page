@@ -262,3 +262,41 @@ function local_page_upgrade_stamp_deleted_pages(int $now): int {
 
     return $count;
 }
+
+/**
+ * Withdraws the site-wide local/page:addpages the course creator archetype used to grant.
+ *
+ * Until 2026120200 db/access.php gave that archetype CAP_ALLOW, and an archetype reaches new
+ * installs only, so every role of that archetype on an older site still holds the right to put
+ * unclean HTML and head markup in front of every visitor. Only that row goes: the allow at the
+ * system context of a role whose archetype is coursecreator. A prevent or prohibit the site wrote,
+ * an override in another context and the role's other capabilities stay, as does every other role's.
+ * A second run finds nothing to remove.
+ *
+ * Reads only {role}.archetype and {role_capabilities}; calls only core's unassign_capability().
+ *
+ * @return int Number of roles whose allow was removed
+ */
+function local_page_upgrade_revoke_coursecreator_addpages(): int {
+    global $DB;
+
+    $systemid = (int) \core\context\system::instance()->id;
+    $roleids = $DB->get_fieldset_select('role', 'id', 'archetype = ?', ['coursecreator']);
+
+    $removed = 0;
+    foreach ($roleids as $roleid) {
+        $allowed = $DB->record_exists('role_capabilities', [
+            'roleid' => (int) $roleid,
+            'contextid' => $systemid,
+            'capability' => 'local/page:addpages',
+            'permission' => CAP_ALLOW,
+        ]);
+        if (!$allowed) {
+            continue;
+        }
+        unassign_capability('local/page:addpages', (int) $roleid, $systemid);
+        $removed++;
+    }
+
+    return $removed;
+}

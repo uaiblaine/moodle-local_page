@@ -26,7 +26,18 @@
  */
 
 $string['accesslevel'] = 'Required capability';
-$string['accesslevel_help'] = 'Optional comma-separated Moodle capabilities that further restrict who can view this page (in addition to status, dates, and "only logged in"). <strong>Evaluation is left-to-right with OR-style results:</strong> each entry is applied only while access is not yet granted; a plain capability name grants access if the user has that capability; a name prefixed with <strong>!</strong> grants access if the user does <em>not</em> have that capability. Once an entry grants access, remaining entries are ignored—order matters when you mix positive and negated rules. Example: <code>moodle/course:view, !moodle/site:config</code> allows any user with course view who is not a full site administrator. Leave empty for no extra capability gate.';
+$string['accesslevel_help'] = 'Capabilities a reader must or must not hold to see this page, as a comma-separated list. It applies on top of "Status", the publishing dates and "Only Logged In".
+
+* A capability name, such as <code>moodle/course:create</code>, admits a reader who holds it. When the list names several, holding any one of them is enough.
+* A name starting with **!**, such as <code>!moodle/category:manage</code>, turns away a reader who holds that capability, whatever else they hold.
+* The order of the entries does not matter, and an empty entry is ignored.
+* A list made only of names starting with **!** is refused: it would admit every visitor who holds none of them, anonymous ones included.
+* Capabilities are checked where the page lives: the site for a site-wide page, its category for a category page.
+* Site administrators always see the page.
+
+**Example**: <code>moodle/course:create, !moodle/category:manage</code> shows the page to course creators and not to category managers, who hold both capabilities.
+
+Leave the field empty to restrict nothing beyond the page\'s other settings.';
 $string['accesslevel_negationonly'] = 'The required capability cannot be made up of negated entries only. A rule such as <code>!moodle/site:config</code> grants the page to every visitor who does <em>not</em> hold that capability, anonymous ones included, so it restricts nothing. Add a positive capability alongside the negation.';
 $string['accesslevel_unknowncapability'] = 'The capability \'{$a}\' does not exist on this site. Check the spelling and use the full name, such as <code>moodle/site:config</code>.';
 $string['addpage'] = "Add New Page";
@@ -113,11 +124,12 @@ $string['onlyloggedin_description_help'] = "<ul>
     <li>Guest users will see a message that the page is only visible to logged in users.</li>
 </ul>";
 $string['onlyloggedin_publishlocked'] = 'Publishing to visitors who are not logged in needs the capability \'Publish a category page to visitors who are not logged in\' (<code>local/page:publishcategorypages</code>) in this course category, which you do not hold here. The page is saved for logged-in users only.';
-$string['page:addpages'] = 'Add and edit custom site pages (trusted HTML, raw head meta, and Content HTML—declared as RISK_XSS). The default course creator role can perform this site-wide; assign only to roles that should be able to inject arbitrary markup for all visitors.';
-$string['page:managecategorypages'] = 'Create and edit the custom pages that belong to a course category. Holders author pages only in the categories where they hold the capability; the site-wide pages stay with \'Add and edit custom site pages\'. Declared as RISK_SPAM because a page carries author-written text.';
+$string['page:addpages'] = 'Add and edit custom site pages and empty their recycle bin (trusted HTML, raw head meta and Content HTML; declared as RISK_XSS and RISK_DATALOSS). Only the manager role has it by default; assign it only to roles that may put arbitrary markup in front of every visitor.';
+$string['page:managecategorypages'] = 'Create and edit the custom pages that belong to a course category. Holders author pages only in the categories where they hold the capability; the site-wide pages stay with \'Add and edit custom site pages\'. Declared as RISK_SPAM because a page carries author-written text, and RISK_DATALOSS because its holder empties the category\'s recycle bin.';
 $string['page:publishcategorypages'] = 'Publish a category page to visitors who are not logged in. Deliberately separate from authoring: writing a page and putting it in front of the open web are different acts, and a role may be trusted with one and not the other. Declared now and enforced by the publishing gate that follows it.';
 $string['page_content_description'] = 'Enter the content for the page here.';
 $string['page_name'] = 'Title of the Page';
+$string['pagechangedwhilesaving'] = 'This page was moved or deleted while you were saving it. Open it again from the list of pages and repeat your changes.';
 $string['pagedate_description'] = 'Select the date when this page will be published - a future date will restrict access until that date.';
 $string['pagedate_description_help'] = 'Select the date for publishing this page - access will be restricted until the specified date.';
 $string['pagename_placeholder'] = 'Enter the page name';

@@ -64,7 +64,10 @@ final class ogimage {
      * The publication gate comes first and is the same function the file route applies, so the tags
      * never name an image whose address answers 404: a draft, archived, expired, not yet started or
      * deleted page advertises nothing, even to an editor previewing it. The file route refuses a file
-     * that is not the image its name says (is_image()), so neither is such a file advertised.
+     * that is not the image its name says (is_image()), so neither is such a file advertised. The
+     * route also refuses the image to whoever may not read the page (local_page_user_can_view_page());
+     * that half is not asked here, because the one caller, local_page_render_view(), builds the tags
+     * only for a viewer who passed it.
      *
      * @param object $page Row from {local_page} (stdClass) or {@see \local_page\custompage}
      * @return \stored_file|null The file, or null

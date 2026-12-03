@@ -71,37 +71,71 @@ final class shortlink_route_test extends \core\tests\router\route_testcase {
     }
 
     /**
-     * Request a code's /p/ address as a visitor, with the router configured and forcelogin on.
+     * Request a code's /p/ address, with the router configured and forcelogin on.
      *
      * @param string $code The short code
+     * @param \stdClass|null $user Who asks; a visitor by default
      * @return ResponseInterface
      */
-    private function visit(string $code): ResponseInterface {
+    private function visit(string $code, ?\stdClass $user = null): ResponseInterface {
         global $CFG;
 
         $CFG->routerconfigured = true;
         $CFG->forcelogin = 1;
-        $this->setUser(null);
+        $this->setUser($user);
 
         return $this->process_request('GET', '/p/' . $code, '');
     }
 
     /**
-     * A category page's code sends a visitor to the page's routed address; the page decides from there.
+     * A category page's code sends somebody who may read the page to its routed address.
      *
      * @return void
      */
-    public function test_a_code_sends_a_visitor_to_the_page(): void {
+    public function test_a_code_sends_a_reader_to_the_page(): void {
         $this->resetAfterTest();
         $categoryid = (int) $this->getDataGenerator()->create_category()->id;
         $page = $this->pages()->create_category_page($categoryid, ['menuname' => 'handbook']);
         $this->code('Ab3xK', (int) $page->id);
 
-        $response = $this->visit('Ab3xK');
+        $response = $this->visit('Ab3xK', $this->getDataGenerator()->create_user());
 
         $this->assertSame(302, $response->getStatusCode(), substr((string) $response->getBody(), 0, 2000));
         $this->assertSame(links::page($page)->out(false), $response->getHeaderLine('Location'));
         $this->assertStringEndsWith("/local_page/category/{$categoryid}/handbook", $response->getHeaderLine('Location'));
+    }
+
+    /**
+     * A code whose page is withheld from a visitor sends them to the bare ?id= address, which names nothing.
+     *
+     * Codes are minted at the first save of every category page, so a draft and a page kept for
+     * logged-in readers have one too; the Location header must spell neither the category nor the
+     * slug. The control is the reader test above: the same kind of code, readable, answers the route.
+     * Each request is followed by an emptied container, which is what lets a second one run.
+     *
+     * @return void
+     */
+    public function test_a_code_withheld_from_a_visitor_names_nothing(): void {
+        $this->resetAfterTest();
+        $categoryid = (int) $this->getDataGenerator()->create_category()->id;
+        $pages = [
+            'Dr4fT' => $this->pages()->create_category_page($categoryid, ['menuname' => 'secret-draft', 'status' => 'draft']),
+            'Mb5rS' => $this->pages()->create_category_page($categoryid, ['menuname' => 'secret-members', 'onlyloggedin' => 1]),
+        ];
+        foreach ($pages as $code => $page) {
+            $this->code($code, (int) $page->id);
+        }
+
+        foreach ($pages as $code => $page) {
+            $response = $this->visit($code);
+            \core\di::reset_container();
+
+            $location = $response->getHeaderLine('Location');
+            $this->assertSame(302, $response->getStatusCode(), substr((string) $response->getBody(), 0, 2000));
+            $this->assertSame(links::legacy((int) $page->id)->out(false), $location, "{$code}: the bare id address");
+            $this->assertStringNotContainsString((string) $page->menuname, $location, "{$code}: no slug");
+            $this->assertStringNotContainsString('/local_page/category/', $location, "{$code}: no category");
+        }
     }
 
     /**

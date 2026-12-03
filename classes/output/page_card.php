@@ -145,16 +145,19 @@ class page_card implements renderable, templatable {
         $data->editurl = new moodle_url($CFG->wwwroot . '/local/page/edit.php', ['id' => $this->id]);
         $data->pageurl = $CFG->wwwroot . '/local/page/?id=' . $this->id;
         $data->viewurl = new moodle_url($CFG->wwwroot . '/local/page/', ['id' => $this->id]);
-        $deleteparams = ['pagedel' => $this->id, 'sesskey' => \sesskey()];
+        // The deletion is a form posted to pages.php with the session key in its body; a link carrying
+        // the key would delete for whoever follows it and leave the key in every log it passes.
+        $data->deleteurl = new moodle_url('/local/page/pages.php');
+        $data->sesskey = \sesskey();
+        $data->deletecontextid = 0;
         if ($iscategory) {
             /*
-             * pages.php resolves its context from this parameter, checks the capability there and
-             * refuses a row of any other context. Without it the link would ask the site-wide screen
+             * pages.php resolves its context from this field, checks the capability there and
+             * refuses a row of any other context. Without it the form would ask the site-wide screen
              * to delete a category's page, which is refused for everybody, administrators included.
              */
-            $deleteparams['contextid'] = (int) $context->id;
+            $data->deletecontextid = (int) $context->id;
         }
-        $data->deleteurl = new moodle_url('/local/page/pages.php', $deleteparams);
 
         /*
          * Add friendly URL if menuname exists. A category page never gets the site-wide form:
