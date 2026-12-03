@@ -606,4 +606,4 @@ by merge. The theme follow-ups T1-T3 are recorded, with the facts a later sessio
 theme repo's `docs/local-page-followups.md`: T1 (the hotsite's share picture) is built in the theme
 alone, T2 (the pages strip) through `catalogue`, and T3 (the `/curso/` rewrite) is not started. Production
 adoption follows the README's *Adopting category pages* checklist; the plugin is
-not installed at the institutional theme yet.
+not installed at the reference site yet.
