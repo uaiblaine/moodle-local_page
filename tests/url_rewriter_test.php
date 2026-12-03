@@ -85,4 +85,22 @@ final class url_rewriter_test extends \advanced_testcase {
         $slug = new \moodle_url('/local/page/index.php', ['menuname' => 'ab']);
         $this->assertSame($CFG->wwwroot . '/ab', url_rewriter::url_rewrite($slug)->out(false));
     }
+
+    /**
+     * An address that also names a category stays a category request, which index.php answers first.
+     *
+     * @return void
+     */
+    public function test_a_category_request_is_not_rewritten_to_a_site_page(): void {
+        global $CFG;
+
+        $this->resetAfterTest();
+
+        $category = new \moodle_url('/local/page/index.php', ['menuname' => 'about-us', 'category' => 5, 'page' => 'handbook']);
+        $this->assertSame($category->out(false), url_rewriter::url_rewrite($category)->out(false));
+
+        // Control: without the category the same slug is a site page's friendly address.
+        $site = new \moodle_url('/local/page/index.php', ['menuname' => 'about-us']);
+        $this->assertSame($CFG->wwwroot . '/about-us', url_rewriter::url_rewrite($site)->out(false));
+    }
 }

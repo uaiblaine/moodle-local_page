@@ -69,7 +69,8 @@ class pages_edit_product_form extends moodleform {
         /*
          * The action is named because moodleform's default is strip_querystring($FULLME): a new
          * category page would post back to a bare edit.php, which resolves the system context and
-         * refuses a category author on local/page:addpages before the hidden contextid is read.
+         * refuses a category author on local/page:addpages. The context travels only in that address:
+         * the save and validation() read the context this form was built for, never a posted field.
          * For a new site-wide page the named action is the same bare edit.php.
          */
         parent::__construct(local_page_edit_url($this->pagecontext, (int) $this->callingpage));
@@ -337,15 +338,6 @@ class pages_edit_product_form extends moodleform {
         // Hidden field for page ID.
         $mform->addElement('hidden', 'id', null);
         $mform->setType('id', PARAM_INT); // Set the type for the ID field.
-
-        /*
-         * Hidden transport for the context a NEW page is being created in, carrying the stored
-         * convention where 0 means the system context. It is re-checked on the way back in by
-         * local_page_require_editable_page(), and for a page that already exists it is discarded
-         * in favour of the stored row's context — a posted value may not move a page.
-         */
-        $mform->addElement('hidden', 'contextid', \local_page\local\scope::stored_contextid($this->pagecontext));
-        $mform->setType('contextid', PARAM_INT);
     }
 
     /**

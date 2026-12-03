@@ -1,5 +1,24 @@
 # CHANGELOG
 
+## [1.0.10+uai.22] - 2026-12-02
+
+Hardening from the re-audit of the 2026-12-02 fixes (R-02, R-03). No upgrade step and no table changes.
+
+### Security
+- **A closed site's `noindex` on a category page also drops `indexifembedded`**, which would let a
+  search engine index the page when another site frames it, and a semicolon now separates the
+  author's directives as a comma does.
+- **The Open Graph image looks its page up in the context asked.** A row of another context never
+  reaches the read rule, and a page whose stored context is gone answers "not found" instead of an
+  error.
+- **The friendly-URL rewriter leaves an address that names a category alone**: `index.php` answers it
+  as a category request, so rewriting it to `/<slug>` named a site page instead.
+
+### Changed
+- The editor no longer carries a hidden `contextid` field; nothing read it since F-10.
+- The editor's message for a file that is not an image no longer says the Open Graph image is served
+  to anybody.
+
 ## [1.0.10+uai.21] - 2026-12-02
 
 The fixes of an external security audit (F-01 to F-13). Upgrade step 2026120200 revokes the course
