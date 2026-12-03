@@ -1491,6 +1491,39 @@ final class lib_test extends \advanced_testcase {
     }
 
     /**
+     * A page whose stored context no longer exists has no image to give, and the route says so quietly.
+     *
+     * The row is looked up in the context asked, so a row pointing at a context that is gone never
+     * reaches the read rule, which would fail to resolve that context. The control serves the same
+     * image while the row still names its own context, so the refusal is the lookup's and not a
+     * missing file.
+     *
+     * @return void
+     */
+    public function test_the_ogimage_route_refuses_a_row_whose_context_is_gone(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $category = $this->getDataGenerator()->create_category();
+        $categorycontext = \core\context\coursecat::instance((int) $category->id);
+        $page = $this->pages()->create_category_page((int) $category->id);
+        $this->store_ogimage((int) $page->id, 'og.png', (int) $categorycontext->id);
+
+        // Control: the image is served while the row names its own context.
+        $this->assertNull($this->ask_ogimage_route($categorycontext, [(int) $page->id, 'og.png'], $this->ogimage_png()));
+
+        $gone = (int) $DB->get_field_sql('SELECT MAX(id) FROM {context}') + 1000;
+        $DB->set_field('local_page', 'contextid', $gone, ['id' => (int) $page->id]);
+
+        $this->assertFalse(
+            $this->ask_ogimage_route($categorycontext, [(int) $page->id, 'og.png'], $this->ogimage_png()),
+            'a row whose stored context is gone'
+        );
+    }
+
+    /**
      * A posted context never moves a page that already exists.
      *
      * The hidden field travels through the browser. Honouring it on an existing row would let a

@@ -192,6 +192,14 @@ final class before_standard_head_html_generation_test extends \advanced_testcase
             ],
             'a category page saying all, closed site' => ['category', 'all', 0, 'noindex'],
             'a category page separating with spaces, closed site' => ['category', 'index follow', 0, 'noindex, follow'],
+            'a category page separating with semicolons, closed site' => ['category', 'index;follow', 0, 'noindex, follow'],
+            'a category page saying indexifembedded, closed site' => [
+                'category',
+                'IndexIfEmbedded, nofollow',
+                0,
+                'noindex, nofollow',
+            ],
+            'a site page saying indexifembedded, closed site' => ['site', 'indexifembedded', 0, 'indexifembedded'],
             'a category page separating with a no-break space, closed site' => [
                 'category',
                 "index\u{00A0}nofollow",
