@@ -181,13 +181,38 @@ final class before_standard_head_html_generation_test extends \advanced_testcase
             'a site page without one' => ['site', '', 0, null],
             'a category page without one, closed site' => ['category', '', 0, 'noindex'],
             'a category page without one, open site' => ['category', '', 1, null],
-            'a category page with its own directive, closed site' => ['category', 'index, follow', 0, 'index, follow'],
+            'a category page with its own directive, closed site' => ['category', 'index, follow', 0, 'noindex, follow'],
+            'a category page with its own directive, open site' => ['category', 'index, follow', 1, 'index, follow'],
+            'a category page saying noindex itself, closed site' => ['category', 'noindex, nofollow', 0, 'noindex, nofollow'],
+            'a category page with other directives, closed site' => [
+                'category',
+                'INDEX,nofollow, max-snippet:-1',
+                0,
+                'noindex, nofollow, max-snippet:-1',
+            ],
+            'a category page saying all, closed site' => ['category', 'all', 0, 'noindex'],
+            'a category page separating with spaces, closed site' => ['category', 'index follow', 0, 'noindex, follow'],
+            'a category page separating with a no-break space, closed site' => [
+                'category',
+                "index\u{00A0}nofollow",
+                0,
+                'noindex, nofollow',
+            ],
+            'a category page with a directive that has a value, closed site' => [
+                'category',
+                'index, max-image-preview: large',
+                0,
+                'noindex, max-image-preview: large',
+            ],
+            'a site page saying index, closed site' => ['site', 'index, follow', 0, 'index, follow'],
         ];
     }
 
     /**
-     * A page's robots directive is its own, else noindex for a category page on a site closed to
-     * search engines, else none.
+     * A category page on a site closed to search engines always says noindex, keeping its author's
+     * other directives; otherwise a page's directive is its own, else none.
+     *
+     * Indexing a category page is the site's decision: an author's index (or all) must not undo it.
      *
      * @param string $kind 'site' or 'category'
      * @param string $metarobots The page's own directive
@@ -300,10 +325,10 @@ final class before_standard_head_html_generation_test extends \advanced_testcase
             'pagename' => 'Secret plans',
             'metadescription' => 'Not yet',
         ]);
-        $this->setUser(null);
+        $this->setUser($this->getDataGenerator()->create_user());
 
         $answer = request::legacy((int) $page->id, '');
-        $this->assertFalse($answer->canview, 'Precondition: a visitor may not read a draft.');
+        $this->assertFalse($answer->canview, 'Precondition: a logged-in reader may not read a draft.');
         $this->assertSame((int) $page->id, (int) $answer->page->id, 'Precondition: the answer carries the row.');
         local_page_render_view($answer);
         $this->assertNull(opengraph::current());

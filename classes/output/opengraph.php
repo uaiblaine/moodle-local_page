@@ -127,11 +127,12 @@ class opengraph implements \core\output\named_templatable, \core\output\renderab
     /**
      * The robots directive of a page, or null for none.
      *
-     * The page's own directive when its author wrote one. Otherwise a category page is marked noindex
-     * unless the site is open to search engines ($CFG->opentowebcrawlers, "Open to search engines"
-     * under Site security settings): a category page is there so that a shared link unfurls, not so
-     * that a search engine lists it, and that is the site's decision, not each author's. A site-wide
-     * page without a directive gets none.
+     * A category page on a site closed to search engines ($CFG->opentowebcrawlers off, "Open to search
+     * engines" under Site security settings) always says noindex: a category page is there so that a
+     * shared link unfurls, not so that a search engine lists it, and that is the site's decision, not
+     * each author's. Its author's other directives (follow, nofollow, max-snippet...) are kept; index
+     * and all, which would contradict it, are dropped. Otherwise the page's own directive, if its
+     * author wrote one; a site-wide page without one gets none.
      *
      * @param object $page Row from {local_page} (stdClass) or {@see \local_page\custompage}
      * @return string|null The directive, or null
@@ -141,15 +142,27 @@ class opengraph implements \core\output\named_templatable, \core\output\renderab
         global $CFG;
 
         $own = trim((string) ($page->metarobots ?? ''));
-        if ($own !== '') {
-            return $own;
-        }
 
         if (scope::is_category($page) && empty($CFG->opentowebcrawlers)) {
-            return 'noindex';
+            $kept = [];
+            foreach (explode(',', $own) as $token) {
+                /*
+                 * Words, not whole tokens: an author who wrote "index follow" or put a no-break space
+                 * between two directives would otherwise keep index beside the noindex. A directive
+                 * with a value ("max-image-preview: large") keeps its words together.
+                 */
+                $words = array_filter(
+                    preg_split('/[\s\x{00A0}]+/u', $token, -1, PREG_SPLIT_NO_EMPTY) ?: [],
+                    static fn (string $word): bool => !in_array(\core_text::strtolower($word), ['index', 'noindex', 'all'], true)
+                );
+                if ($words) {
+                    $kept[] = implode(' ', $words);
+                }
+            }
+            return implode(', ', array_merge(['noindex'], $kept));
         }
 
-        return null;
+        return $own !== '' ? $own : null;
     }
 
     /**

@@ -25,6 +25,7 @@
 namespace local_page;
 
 use local_page\local\links;
+use local_page\tests\public_predicate;
 use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
@@ -79,6 +80,7 @@ final class shortlink_handler_test extends \advanced_testcase {
         $categoryid = (int) $this->getDataGenerator()->create_category()->id;
         $page = $this->pages()->create_category_page($categoryid, ['menuname' => 'handbook']);
         $handler = new shortlink_handler();
+        $this->setUser($this->getDataGenerator()->create_user());
 
         foreach ([false, true] as $configured) {
             $CFG->routerconfigured = $configured;
@@ -132,6 +134,7 @@ final class shortlink_handler_test extends \advanced_testcase {
         $categoryid = (int) $this->getDataGenerator()->create_category()->id;
         $page = $this->pages()->create_category_page($categoryid, ['menuname' => 'handbook']);
         $handler = new shortlink_handler();
+        $this->setUser($this->getDataGenerator()->create_user());
 
         // Control: with its own context the page answers its address.
         $this->assertSame(
@@ -143,5 +146,57 @@ final class shortlink_handler_test extends \advanced_testcase {
         $DB->set_field('local_page', 'contextid', $missing, ['id' => $page->id]);
 
         $this->assertNull($handler->process_shortlink(links::LINKTYPE, (string) $page->id));
+    }
+
+    /**
+     * A code names its page's address only to somebody who may read the page; anybody else gets the bare ?id=.
+     *
+     * Core sends the answer as a Location header to whoever holds the code, and codes are minted for
+     * drafts and for pages kept for logged-in readers too, so the routed address, which spells the
+     * category id and the slug, would tell an anonymous client what the page is. The category is
+     * public through the predicate double, so what withholds each page from the visitor is the page's
+     * own rule; the private category is the predicate's half. The controls are a live page answered
+     * with its route, to the same visitor and to a logged-in user, who also reads the page for
+     * logged-in readers.
+     *
+     * @return void
+     */
+    public function test_a_code_names_the_page_only_to_somebody_who_may_read_it(): void {
+        global $CFG;
+
+        $this->resetAfterTest();
+        $CFG->routerconfigured = true;
+        \core\di::reset_container();
+        $public = (int) $this->getDataGenerator()->create_category()->id;
+        $private = (int) $this->getDataGenerator()->create_category()->id;
+        $live = $this->pages()->create_category_page($public, ['menuname' => 'handbook']);
+        $draft = $this->pages()->create_category_page($public, ['menuname' => 'secret-draft', 'status' => 'draft']);
+        $members = $this->pages()->create_category_page($public, ['menuname' => 'secret-members', 'onlyloggedin' => 1]);
+        $hidden = $this->pages()->create_category_page($private, ['menuname' => 'secret-private']);
+        $handler = new shortlink_handler(public_predicate::class);
+        $answer = fn (\stdClass $page): string => $handler->process_shortlink(links::LINKTYPE, (string) $page->id)->out(false);
+        $neutral = function (\stdClass $page, string $label) use ($answer): void {
+            $url = $answer($page);
+            $this->assertSame(links::legacy((int) $page->id)->out(false), $url, "{$label}: the bare id address");
+            $this->assertStringNotContainsString((string) $page->menuname, $url, "{$label}: no slug");
+            $this->assertStringNotContainsString('/local_page/category/', $url, "{$label}: no category");
+        };
+        public_predicate::reset([$public]);
+
+        // A visitor.
+        $CFG->forcelogin = 1;
+        $this->setUser(null);
+        $neutral($draft, 'visitor, draft');
+        $neutral($members, 'visitor, page for logged-in readers');
+        $neutral($hidden, 'visitor, page of a category that is not public');
+        $routed = $answer($live);
+        $this->assertSame(links::page($live)->out(false), $routed, 'control: a page the visitor may read');
+        $this->assertStringContainsString("/local_page/category/{$public}/handbook", $routed);
+
+        // A logged-in user who may not read the draft.
+        $this->setUser($this->getDataGenerator()->create_user());
+        $neutral($draft, 'user, draft');
+        $this->assertSame(links::page($live)->out(false), $answer($live), 'control: user, live page');
+        $this->assertSame(links::page($members)->out(false), $answer($members), 'control: user, page for logged-in readers');
     }
 }

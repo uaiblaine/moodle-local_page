@@ -32,7 +32,9 @@
     * friendlyurl - Friendly URL (optional)
     * shareurl - Public short address of a category page, when one was minted (optional)
     * viewurl - URL to view page
-    * deleteurl - URL to delete page
+    * deleteurl - Address the delete form posts to (pages.php, no query string)
+    * sesskey - Session key the delete form posts
+    * deletecontextid - Context id the delete form posts for a category page; 0 for a site page
 
     Example context (json):
     {
@@ -48,7 +50,9 @@
         "friendlyurl": "/sample-page",
         "shareurl": "https://example.com/p/Ab3xK",
         "viewurl": "/local/page/?id=123",
-        "deleteurl": "/local/page/pages.php?pagedel=123&sesskey=abc123"
+        "deleteurl": "/local/page/pages.php",
+        "sesskey": "abc123",
+        "deletecontextid": 42
     }
 }}
 <div class="custompages-card rounded">
@@ -91,7 +95,7 @@
             <div class="row w-100 g-0 mt-2 border-top pt-3">
                 {{! View button }}
                 <div class="col me-2">
-                    <a href="{{{viewurl}}}" target="_blank" class="m-0 btn btn-info w-100" aria-label="{{#str}}view, moodle{{/str}}" title="{{#str}}view, moodle{{/str}}">
+                    <a href="{{{viewurl}}}" target="_blank" rel="noopener noreferrer" class="m-0 btn btn-info w-100" aria-label="{{#str}}view, moodle{{/str}}" title="{{#str}}view, moodle{{/str}}">
                         <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>
                     </a>
                 </div>
@@ -127,9 +131,16 @@
                         <button type="button" class="btn btn-link col text-center" data-bs-dismiss="modal">
                             {{#str}}cancel, moodle{{/str}}
                         </button>
-                        <a href="{{{deleteurl}}}" class="btn btn-danger col">
-                            <i class="fa fa-trash me-1"></i> {{#str}}delete, local_page{{/str}}
-                        </a>
+                        <form method="post" action="{{deleteurl}}" class="col d-flex">
+                            <input type="hidden" name="sesskey" value="{{sesskey}}">
+                            <input type="hidden" name="pagedel" value="{{id}}">
+                            {{#deletecontextid}}
+                            <input type="hidden" name="contextid" value="{{deletecontextid}}">
+                            {{/deletecontextid}}
+                            <button type="submit" class="btn btn-danger w-100">
+                                <i class="fa fa-trash me-1" aria-hidden="true"></i> {{#str}}delete, local_page{{/str}}
+                            </button>
+                        </form>
                     </div>
                 </div>
             </div>

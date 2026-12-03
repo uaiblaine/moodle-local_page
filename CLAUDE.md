@@ -166,10 +166,20 @@ docs/nginx-runbook.md  The optional production NGINX steps (router fallback, roo
   placeholder in the system context, and `local_page_render_view()` names a
   page the viewer may not read `local-page-id-0` in the page type (the body's
   id). Its optional `$predicate`
-  argument exists for tests only. `local_page_ogimage_is_servable()` does NOT
-  carry the clause and must not: an og:image is fetched by anonymous scrapers
-  and is gated on publication state alone (decision D8). Change either only
-  with `tests/lib_test.php` in front of you.
+  argument exists for tests only. `local_page_ogimage_is_servable()` is only the
+  state half of the og:image gate (status, window, deleted); the file route asks
+  this function too, since the 2026-12-02 audit reversed decision D8: the tag is
+  only emitted to a viewer who may read the page, so an anonymous scraper loses
+  no preview a visitor could have had. The access level is evaluated by
+  `local_page_access_level_allows()`: any one positive entry, none of the negated
+  ones, empty entries skipped. Change either only with `tests/lib_test.php` in
+  front of you.
+- **What a category author writes never acts as the reader.** Their capability
+  is `RISK_SPAM`, so three rules hold together and each has its own test: their
+  HTML is cleaned (`local_page_render_content()`), their embedded files are always
+  sent as downloads (`local_page_pagecontent_forcedownload()`), and reader
+  placeholders are never substituted in their pages (`renderer::placeholders()`).
+  A new sink of category-page content gets the same treatment.
 - **The viewer's guard order is one block, and both entries keep it.**
   `\local_page\local\request::category()` refuses a visitor BEFORE any lookup
   unless the category is public, then reads the category's context, then looks
@@ -267,20 +277,21 @@ docs/nginx-runbook.md  The optional production NGINX steps (router fallback, roo
   before even the administrator's shortcut, which is why it has no mutation gate. It returns the
   plain spelling and `links::page()`'s address; a caller must never be handed rendered markup,
   so a change in how this plugin renders a page cannot reach another plugin's HTML.
-- **An access level made only of negations grants the page to everybody.** The
-  loop starts at `$canaccess = false`, and `!moodle/site:config` flips it to
-  true for anyone who does not hold the capability — which is every visitor,
-  anonymous ones included, because administrators already returned true higher
-  up. `tests/lib_test.php` asserts this as the *current* behaviour on purpose;
-  it is closed at save time, not here.
+- **An access level made only of negations grants the page to everybody who
+  holds none of them**, anonymous visitors included, because with no positive
+  entry there is nothing else to require. `tests/lib_test.php` asserts it on
+  purpose; it is closed at save time (the form refuses such a list), not here.
+  With a positive entry beside it, a negation narrows: `capA, !capB` is a holder
+  of `capA` who does not hold `capB`.
 - **Two `has_capability()` facts from core decide how this predicate behaves for
   visitors who are not logged in.** With `$CFG->forcelogin` on, every capability
   check returns false for user id 0 (`lib/accesslib.php:476`); and guests and
   anonymous visitors can never hold a capability whose captype is `write` or
   whose riskbitmask carries `RISK_XSS`, `RISK_CONFIG` or `RISK_DATALOSS`
-  (`lib/accesslib.php:481-485`). `local/page:addpages` is `RISK_XSS`
-  (`riskbitmask` at `db/access.php:35`), so the editor-preview branch is unreachable for them
-  whatever the role definitions say.
+  (`lib/accesslib.php:481-485`). `local/page:addpages` is a `write` capability with `RISK_XSS` and
+  `RISK_DATALOSS` (`db/access.php`), so the editor-preview branch is unreachable for them whatever
+  the role definitions say. Upstream gave it to the course creator; this fork does not, and step
+  2026120200 revokes that archetype's allow at the system context.
 - **`lib.php` and `db/uninstall.php` must NOT carry a `MOODLE_INTERNAL` guard.**
   Both declare functions and nothing else, so the guard is exactly what
   `moodle.Files.MoodleInternal.MoodleInternalNotNeeded` objects to, and under
@@ -364,9 +375,18 @@ docs/nginx-runbook.md  The optional production NGINX steps (router fallback, roo
   `require_login()`, and its default argument even logs a visitor in as the guest where
   `autologinguests` is on, so a guest would otherwise reach the lookups and meet the same oracle.
   The rationale is written once, in the comment above the check in `edit.php`; `pages.php` points at
-  it, and keeps its capability check after the lookup, because the capability is read in the context
-  the URL names. Four scenarios of `tests/behat/category_pages.feature` hold the order, a visitor
-  and a guest for each script; no unit test can, because both are scripts.
+  it. After the login, the three scripts authorise BEFORE any `$PAGE` category or heading set-up,
+  through `scope::require_manageable()` (pages.php, bin.php, the editor's `?category=`) and
+  `scope::require_editable()` (the editor's `?id=`): a missing context, a wrong level and a missing
+  capability answer alike, and a refusal page never carries the category in its body classes or in
+  the `debugpageinfo` footer. They change state on a POST only. Scenarios of
+  `tests/behat/category_pages.feature` and `recycle_bin.feature` hold the order and the POST rule; no
+  unit test can, because these are scripts.
+- **A visitor who may not read a page meets one answer at every address.** `request::category()`
+  refuses before its lookup; `request::legacy()` (`?id=`, `?menuname=`) refuses after it, but for
+  every reason alike, a missing id included, so the answers cannot be told apart. The `/p/` handler
+  sends a reader who may not read the page to `links::legacy()`, never to the routed address, which
+  spells the category and slug.
 - **A new `lib.php` callback is invisible on the web until the plugin function
   cache is rebuilt.** `get_plugins_with_function()` — which is how core finds
   `local_page_extend_navigation_category_settings()` — is memoised in MUC, so the

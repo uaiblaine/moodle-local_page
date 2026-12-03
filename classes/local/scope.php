@@ -129,4 +129,112 @@ final class scope {
     public static function for_category(int $categoryid): \core\context\coursecat {
         return \core\context\coursecat::instance($categoryid, MUST_EXIST);
     }
+
+    /**
+     * The context a pages screen (the listing, the bin, a new page's editor) may manage, or a refusal.
+     *
+     * The screens name their context by id in the URL, so this runs before anything about that
+     * context reaches the page: the category, its heading, the body class, the debugging footer.
+     * Everything that is not the system context and not a category the user may author in gets one
+     * answer, {@see self::refusal()}, whether the id names nothing, a context of another level or a
+     * category held by somebody else, hidden or not; any difference would tell the requester which.
+     * The system context, named by 0 or by its id, is asked local/page:addpages through core's own
+     * refusal, which names that capability: its existence is no secret.
+     *
+     * @param int $contextid Context id from the URL; 0 or less is the system context
+     * @return \core\context The system context or a course category's, managed by the current user
+     * @throws \required_capability_exception The same one for every refusal of a non-system id
+     */
+    public static function require_manageable(int $contextid): \core\context {
+        $system = \core\context\system::instance();
+        if ($contextid <= 0 || $contextid === (int) $system->id) {
+            require_capability(self::capability($system), $system);
+            return $system;
+        }
+
+        $context = \core\context::instance_by_id($contextid, IGNORE_MISSING);
+        if (!$context) {
+            throw self::refusal();
+        }
+        if ($context->contextlevel != CONTEXT_COURSECAT) {
+            throw self::refusal();
+        }
+        if (!has_capability(self::capability($context), $context)) {
+            throw self::refusal();
+        }
+
+        return $context;
+    }
+
+    /**
+     * The context of a category whose pages the user may author, for the editor's ?category= form.
+     *
+     * Answers a category that does not exist exactly as {@see self::require_manageable()} answers any
+     * other refusal.
+     *
+     * @param int $categoryid Course category id from the URL
+     * @return \core\context The category's context
+     * @throws \required_capability_exception The same one as require_manageable()
+     */
+    public static function require_manageable_category(int $categoryid): \core\context {
+        $context = \core\context\coursecat::instance($categoryid, IGNORE_MISSING);
+        if (!$context) {
+            throw self::refusal();
+        }
+
+        return self::require_manageable((int) $context->id);
+    }
+
+    /**
+     * The live row of a page the user may edit, for the editor's ?id= form.
+     *
+     * An id names no context until its row is read, so every refusal is "not found": a missing row, a
+     * deleted one, a row whose context is gone and a row the user may not author give the same
+     * answer, and none of them says where the page lives.
+     *
+     * @param int $pageid Page id from the URL
+     * @return \stdClass The {local_page} row
+     * @throws \moodle_exception pagenotfound for every refusal
+     */
+    public static function require_editable(int $pageid): \stdClass {
+        global $DB;
+
+        $notfound = new \moodle_exception('pagenotfound', 'local_page');
+        $row = $DB->get_record('local_page', ['id' => $pageid, 'deleted' => 0]);
+        if (!$row) {
+            throw $notfound;
+        }
+
+        try {
+            $context = self::context($row);
+        } catch (\dml_missing_record_exception $exception) {
+            throw $notfound;
+        }
+        if ($context->contextlevel != CONTEXT_SYSTEM && $context->contextlevel != CONTEXT_COURSECAT) {
+            throw $notfound;
+        }
+        if (!has_capability(self::capability($context), $context)) {
+            throw $notfound;
+        }
+
+        return $row;
+    }
+
+    /**
+     * The one answer a pages screen gives to a context id it will not manage.
+     *
+     * Core's own exception for a missing capability, so a refused id reads like any other capability
+     * refusal; built at the system context, whose link is the site's front page for every id, and
+     * naming the category capability, which is what a non-system id asks for.
+     *
+     * @return \required_capability_exception
+     */
+    private static function refusal(): \required_capability_exception {
+        return new \required_capability_exception(
+            \core\context\system::instance(),
+            'local/page:managecategorypages',
+            'nopermissions',
+            ''
+        );
+    }
 }

@@ -54,7 +54,7 @@ function local_page_xy_simple_content_builder_is_available(): bool {
 
 /**
  * Shared options for the Open Graph image file manager (form definition, set_data, save).
- * SVG is excluded because ogimage URLs are anonymous-readable and image/svg+xml can execute script.
+ * SVG is excluded because an ogimage URL is served inline, to visitors too, and image/svg+xml can execute script.
  * The file manager applies accepted_types to the file NAME only; \local_page\local\ogimage::is_image()
  * holds the content to the same list, in the editor's validation, the file route and the head tags.
  * The 600 KB cap is what WhatsApp accepts for a link preview; a larger image is silently dropped
@@ -220,7 +220,7 @@ function local_page_pre_course_category_delete_move(
  * public page and its Open Graph image cannot disagree about when a page is published.
  *
  * It answers about the window only: status, access level and onlyloggedin are each caller's
- * business, and they differ between the two callers on purpose.
+ * business.
  *
  * @param object $page Row from {local_page} (stdClass) or an object exposing pagedate and enddate
  * @param int $now Unix timestamp to test the window against
@@ -241,16 +241,18 @@ function local_page_publish_window_is_open(object $page, int $now): bool {
 }
 
 /**
- * Whether a page's Open Graph image may be served, to anybody, through pluginfile.php.
+ * Whether a page's Open Graph image is published: the state half of the image's gate.
  *
- * True only for a persisted, not soft-deleted, 'live' row that is inside its publish window.
+ * True only for a persisted, not soft-deleted, 'live' row that is inside its publish window, so a
+ * draft, archived, expired, not-yet-started or deleted page has no published image, whoever asks,
+ * an editor previewing it included.
  *
- * Unlike local_page_user_can_view_page(), it deliberately ignores accesslevel, onlyloggedin, the
- * public-category clause and every capability: an og:image is fetched by scrapers (chat link
- * previews, crawlers) with no Moodle session, so a viewer gate would break every preview. Nothing
- * leaks by it, because local_page_render_view() registers the og:image tag only for a viewer who
- * may read the page. What it does enforce is that a draft, archived, expired, not-yet-started or
- * deleted page has no published image, whoever asks.
+ * It reads no capability and no session. The reader half is local_page_user_can_view_page(), which
+ * the file route asks as well: the image of a page reaches only somebody who may read the page.
+ * That costs no legitimate preview, because local_page_render_view() registers the og:image tag
+ * only for such a viewer, and a scraper with no session is handed the tag only for a page a
+ * visitor may read. \local_page\local\ogimage::file() asks this half alone, because its one caller
+ * has already applied the other.
  *
  * @param object $page Row from {local_page} (stdClass)
  * @return bool
@@ -318,11 +320,12 @@ function local_page_require_editable_page(int $pageid, int $contextid = 0): ?\st
  * For an existing page it is the stored row's context, whatever the form posted: the hidden field
  * travels through the browser, and honouring it would let a page be moved between contexts — and
  * with it, out of the reach of the capability that was checked when the form was rendered. For a
- * new page there is no row yet, so the posted value is all there is; it has already been through
- * local_page_require_editable_page(), which is what establishes that the caller may write there.
+ * new page there is no row yet, so the caller passes the context the form was opened in (never the
+ * posted field); it has already been through local_page_require_editable_page(), which is what
+ * establishes that the caller may write there.
  *
  * @param \stdClass|null $editable The stored row, or null when creating a new page
- * @param int $contextid Stored contextid as posted; 0 is the system scope
+ * @param int $contextid Stored contextid of the form's own context; 0 is the system scope
  * @return \core\context
  */
 function local_page_save_target_context(?\stdClass $editable, int $contextid): \core\context {
@@ -615,6 +618,52 @@ function local_page_apply_publish_gate(\stdClass $record, \core\context $context
 }
 
 /**
+ * Whether the current user satisfies a page's access level, read at the page's own context.
+ *
+ * The access level is a comma-separated list of capability names, each optionally prefixed with "!".
+ * The positive entries are alternatives: when the list names at least one, the user must hold one
+ * of them. The negated entries are exclusions: holding any one of them refuses the user, whatever
+ * positive entry they also hold. Order carries no meaning. A list of negations alone admits
+ * everybody who holds none of them, anonymous visitors included; the edit form refuses to store
+ * one, and this reads the rows stored before it did. An empty entry (a trailing comma, a bare "!")
+ * names no capability and is skipped, so it never reaches has_capability(), which would answer it
+ * with a debugging notice and a refusal.
+ *
+ * {@see pages_edit_product_form::validation()} parses an entry the same way.
+ *
+ * @param string $accesslevel The stored access level
+ * @param \core\context $context The page's own context
+ * @return bool
+ */
+function local_page_access_level_allows(string $accesslevel, \core\context $context): bool {
+    $positives = 0;
+    $holdspositive = false;
+
+    foreach (explode(',', $accesslevel) as $entry) {
+        $entry = trim($entry);
+        $negated = str_starts_with($entry, '!');
+        $capability = trim($negated ? substr($entry, 1) : $entry);
+        if ($capability === '') {
+            continue;
+        }
+
+        if ($negated) {
+            if (has_capability($capability, $context)) {
+                return false;
+            }
+            continue;
+        }
+
+        $positives++;
+        if (!$holdspositive && has_capability($capability, $context)) {
+            $holdspositive = true;
+        }
+    }
+
+    return $positives === 0 || $holdspositive;
+}
+
+/**
  * Whether the current user may view a local page under the same rules as the public renderer.
  *
  * Mirrors local_page_renderer::showpage() access checks (status, dates, onlyloggedin, accesslevel,
@@ -678,19 +727,8 @@ function local_page_user_can_view_page(object $page, ?string $predicate = null):
     }
 
     $canaccess = true;
-    if (!empty($page->accesslevel) && trim($page->accesslevel) !== '') {
-        $canaccess = false;
-        $levels = explode(',', $page->accesslevel);
-        foreach ($levels as $level) {
-            if ($canaccess != true) {
-                if (stripos($level, '!') !== false) {
-                    $level = str_replace('!', '', $level);
-                    $canaccess = has_capability(trim($level), $context) ? false : true;
-                } else {
-                    $canaccess = has_capability(trim($level), $context) ? true : false;
-                }
-            }
-        }
+    if (!empty($page->accesslevel)) {
+        $canaccess = local_page_access_level_allows((string) $page->accesslevel, $context);
     }
 
     $permissions = true;
@@ -708,6 +746,24 @@ function local_page_user_can_view_page(object $page, ?string $predicate = null):
     $istimevalid = local_page_publish_window_is_open($page, time()) && $page->status === 'live' && $permissions;
 
     return $canaccess && $istimevalid;
+}
+
+/**
+ * Whether a file a page embeds is sent as a download rather than shown in the browser.
+ *
+ * A category page's files are always sent as attachments. Their authors hold
+ * local/page:managecategorypages, which is not RISK_XSS, and the editor accepts any file type, so an
+ * HTML, XHTML or XML file shown inline would run its script on this site's origin in the reader's
+ * browser. A browser still renders an attachment named by an img, video or audio element, which is
+ * how a page shows its files. A site-wide page keeps the address's own choice, as upstream has it:
+ * its authors hold local/page:addpages, which is RISK_XSS.
+ *
+ * @param object $page Row from {local_page} (stdClass): the page the file belongs to
+ * @param bool $forcedownload What the address asked for
+ * @return bool
+ */
+function local_page_pagecontent_forcedownload(object $page, bool $forcedownload): bool {
+    return \local_page\local\scope::is_category($page) || $forcedownload;
 }
 
 /**
@@ -749,7 +805,13 @@ function local_page_pluginfile($course, $birecordorcm, $context, $filearea, $arg
     $file = false;
 
     if ($filearea === 'pagecontent') {
-        $itemid = (int) array_shift($args);
+        $itemid = array_shift($args);
+
+        // A page id is digits only, as in the ogimage branch below: the cast would read "12abc" as page 12.
+        if (!ctype_digit((string) $itemid)) {
+            return false;
+        }
+        $itemid = (int) $itemid;
 
         // Construct the file path from the remaining arguments.
         $filepath = $args ? '/' . implode('/', $args) . '/' : '/';
@@ -771,13 +833,16 @@ function local_page_pluginfile($course, $birecordorcm, $context, $filearea, $arg
             return false;
         }
 
+        // A category page's files go out as attachments; see the function for why.
+        $forcedownload = local_page_pagecontent_forcedownload($page, (bool) $forcedownload);
+
         // Attempt to retrieve the file from the pagecontent area.
         $file = $fs->get_file($context->id, 'local_page', 'pagecontent', $itemid, $filepath, $filename);
 
         // Special handling for H5P files - integrate with Moodle's H5P system
         // This allows H5P content uploaded to pages to be properly displayed
         // through Moodle's core H5P embed functionality.
-        if ($file && !$file->is_directory() && pathinfo($filename, PATHINFO_EXTENSION) === 'h5p') {
+        if ($file && !$file->is_directory() && \core_text::strtolower(pathinfo($filename, PATHINFO_EXTENSION)) === 'h5p') {
             // Close the session to prevent locking issues.
             \core\session\manager::write_close();
 
@@ -800,14 +865,28 @@ function local_page_pluginfile($course, $birecordorcm, $context, $filearea, $arg
         // For ogimage, we expect the itemid to be in the args.
         $itemid = array_shift($args); // Get the item ID for the Open Graph image.
 
+        // A page id is digits only: the cast below would read "12abc" as page 12.
+        if (!ctype_digit((string) $itemid)) {
+            return false;
+        }
+        $itemid = (int) $itemid;
+
         /*
          * The ogimage itemid is the page id, so the row decides whether the image is published;
          * without it the image of a draft, archived, expired or deleted page would be served to
-         * anyone who guessed the id. The gate is publication state only; see
-         * local_page_ogimage_is_servable() for why.
+         * anyone who guessed the id.
          */
         $ogimagepage = $DB->get_record('local_page', ['id' => (int) $itemid]);
         if (!$ogimagepage || !local_page_ogimage_is_servable($ogimagepage)) {
+            return false;
+        }
+
+        /*
+         * ...and only to somebody who may read the page: its access level, onlyloggedin and the
+         * category clauses apply to its image as to its body. The flat address names the file by a
+         * guessable name, so publication state alone would hand a restricted page's image to anybody.
+         */
+        if (!local_page_user_can_view_page($ogimagepage)) {
             return false;
         }
 
@@ -827,7 +906,7 @@ function local_page_pluginfile($course, $birecordorcm, $context, $filearea, $arg
          * the name (\local_page\local\ogimage::url()), so a replaced image gets a new address and a
          * scraper's cached preview of the old one never stands in for it. The segment is a cache
          * key, not a credential, and is deliberately not compared with the file: the gates above
-         * already allow the image to anybody, and an old address serving the new image is fine.
+         * already decided who may have the image, and an old address serving the new image is fine.
          * Upstream's flat address, with no segment, keeps working; any other segment is refused.
          */
         if (count($args) > 1 || ($args && !preg_match('/^[0-9a-f]{40}$/', (string) reset($args)))) {
@@ -841,7 +920,7 @@ function local_page_pluginfile($course, $birecordorcm, $context, $filearea, $arg
         $file = $fs->get_file($context->id, 'local_page', 'ogimage', $itemid, $filepath, $filename);
 
         /*
-         * Served to anybody, so only a raster whose content is the type its name says: the upload
+         * Served inline, so only a raster whose content is the type its name says: the upload
          * accepted it by its extension alone, and an SVG saved as cover.png would otherwise go out
          * under an image type. The editor refuses one on the way in; this covers a file that got
          * into the area any other way. See \local_page\local\ogimage::is_image().

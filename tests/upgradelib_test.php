@@ -45,6 +45,7 @@ require_once($CFG->dirroot . '/local/page/db/upgradelib.php');
 #[CoversFunction('local_page_upgrade_split_site_pagecontent')]
 #[CoversFunction('local_page_upgrade_text_names_file')]
 #[CoversFunction('local_page_upgrade_stamp_deleted_pages')]
+#[CoversFunction('local_page_upgrade_revoke_coursecreator_addpages')]
 final class upgradelib_test extends \advanced_testcase {
     /**
      * The plugin's own data generator.
@@ -306,5 +307,74 @@ final class upgradelib_test extends \advanced_testcase {
 
         $this->assertSame(0, local_page_upgrade_stamp_deleted_pages(9000), 'a second run stamps nothing');
         $this->assertSame(5000, (int) $DB->get_field('local_page', 'timedeleted', ['id' => $old]));
+    }
+
+    /**
+     * The permission a role has for a capability at a context, as stored, or null for no row.
+     *
+     * @param int $roleid Role id
+     * @param string $capability Capability name
+     * @param int $contextid Context id
+     * @return int|null The stored permission, or null when the role has no row there
+     */
+    private function permission(int $roleid, string $capability, int $contextid): ?int {
+        global $DB;
+
+        $value = $DB->get_field('role_capabilities', 'permission', [
+            'roleid' => $roleid,
+            'capability' => $capability,
+            'contextid' => $contextid,
+        ]);
+
+        return $value === false ? null : (int) $value;
+    }
+
+    /**
+     * The site-wide allow of local/page:addpages that the course creator archetype used to get is
+     * removed from every role of that archetype, and nothing else is.
+     *
+     * The controls are the rows a careless delete would take with it: the manager's own allow, the
+     * course creator's override in a category, its other capabilities at the system context, and a
+     * prevent written by the site rather than by the old archetype.
+     *
+     * @return void
+     */
+    public function test_the_course_creators_site_wide_addpages_is_revoked(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $system = \core\context\system::instance();
+        $category = \core\context\coursecat::instance((int) $this->getDataGenerator()->create_category()->id);
+        $coursecreator = (int) $DB->get_field('role', 'id', ['shortname' => 'coursecreator'], MUST_EXIST);
+        $manager = (int) $DB->get_field('role', 'id', ['shortname' => 'manager'], MUST_EXIST);
+        $copy = create_role('Course creator copy', 'coursecreatorcopy', '', 'coursecreator');
+        $prevented = create_role('Course creator prevented', 'coursecreatorprevented', '', 'coursecreator');
+
+        // The state of a site installed before the archetype changed, plus the controls.
+        assign_capability('local/page:addpages', CAP_ALLOW, $coursecreator, $system->id, true);
+        assign_capability('local/page:addpages', CAP_ALLOW, $copy, $system->id, true);
+        assign_capability('local/page:addpages', CAP_ALLOW, $manager, $system->id, true);
+        assign_capability('local/page:addpages', CAP_ALLOW, $coursecreator, $category->id, true);
+        assign_capability('local/page:managecategorypages', CAP_ALLOW, $coursecreator, $system->id, true);
+        assign_capability('local/page:addpages', CAP_PREVENT, $prevented, $system->id, true);
+
+        $this->assertSame(2, local_page_upgrade_revoke_coursecreator_addpages());
+
+        $this->assertNull($this->permission($coursecreator, 'local/page:addpages', $system->id));
+        $this->assertNull($this->permission($copy, 'local/page:addpages', $system->id));
+        $this->assertSame(CAP_ALLOW, $this->permission($manager, 'local/page:addpages', $system->id));
+        $this->assertSame(CAP_ALLOW, $this->permission($coursecreator, 'local/page:addpages', $category->id));
+        $this->assertSame(CAP_ALLOW, $this->permission($coursecreator, 'local/page:managecategorypages', $system->id));
+        $this->assertSame(CAP_PREVENT, $this->permission($prevented, 'local/page:addpages', $system->id));
+
+        // A course creator no longer holds it at the system context.
+        $user = $this->getDataGenerator()->create_user();
+        role_assign($coursecreator, $user->id, $system->id);
+        accesslib_clear_all_caches_for_unit_testing();
+        $this->assertFalse(has_capability('local/page:addpages', $system, $user));
+
+        $this->assertSame(0, local_page_upgrade_revoke_coursecreator_addpages(), 'a second run removes nothing');
+        $this->assertSame(CAP_ALLOW, $this->permission($manager, 'local/page:addpages', $system->id));
     }
 }

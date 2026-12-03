@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Tests for the save path: the public short address it mints, and the og image it stores.
+ * Tests for the save path: the public short address it mints, the og image it stores, where it writes.
  *
  * @package    local_page
  * @copyright  2026 Anderson Blaine
@@ -27,6 +27,7 @@ namespace local_page;
 use local_page\local\links;
 use local_page\local\ogimage;
 use local_page\tests\ogimage_fixture;
+use local_page\tests\racing_lock_factory;
 use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
@@ -51,6 +52,7 @@ final class save_page_test extends \advanced_testcase {
      */
     protected function tearDown(): void {
         \core\di::reset_container();
+        racing_lock_factory::reset();
         parent::tearDown();
     }
 
@@ -303,5 +305,277 @@ final class save_page_test extends \advanced_testcase {
         $png = ogimage_fixture::png(4, 3);
         $pageid = $this->save($context, 0, 'handbook', ['ogimage_filemanager' => ogimage_fixture::draft((int) $USER->id, $png)]);
         $this->assertSame(sha1($png), ogimage::stored($context, $pageid)->get_contenthash());
+    }
+
+    /**
+     * Post the editor for a page, with a draft and a body, and save it the way edit.php does.
+     *
+     * @param \core\context $formcontext Context the editor was opened in, which edit.php hands the save
+     * @param int $pageid Existing page id, or 0 for a new page
+     * @param string $menuname Friendly URL to submit
+     * @param int $postedcontextid The hidden contextid as it arrives from the browser
+     * @param int $draftitemid Draft area the editor posts
+     * @param string $text Body the editor posts
+     * @return string The error code the save ended in: 'redirecterrordetected' when it reached its end,
+     *     '' when it returned without a redirect (the form refused the post)
+     */
+    private function submit(
+        \core\context $formcontext,
+        int $pageid,
+        string $menuname,
+        int $postedcontextid,
+        int $draftitemid,
+        string $text
+    ): string {
+        global $CFG, $PAGE;
+        require_once($CFG->dirroot . '/local/page/renderer.php');
+
+        $PAGE = new \moodle_page();
+        if ($formcontext->contextlevel == CONTEXT_COURSECAT) {
+            $PAGE->set_category_by_id((int) $formcontext->instanceid);
+        } else {
+            $PAGE->set_context($formcontext);
+        }
+        $PAGE->set_url(new \moodle_url('/local/page/edit.php'));
+
+        \pages_edit_product_form::mock_submit([
+            'id' => $pageid,
+            'contextid' => $postedcontextid,
+            'pagename' => 'Handbook',
+            'menuname' => $menuname,
+            'status' => 'live',
+            'onlyloggedin' => 0,
+            'hidetitle' => 'no',
+            'accesslevel' => '',
+            'pagecontent' => ['text' => $text, 'format' => FORMAT_HTML, 'itemid' => $draftitemid],
+            'contenthtml' => '',
+            'metadescription' => '',
+            'metakeywords' => '',
+            'metaauthor' => '',
+            'metatitle' => '',
+            'metarobots' => '',
+        ]);
+
+        // The save reads the draft through file_get_submitted_draft_itemid(), which looks in $_REQUEST only.
+        $_REQUEST['pagecontent'] = $_POST['pagecontent'];
+        try {
+            $PAGE->get_renderer('local_page')->save_page(custompage::load($pageid, true), $formcontext);
+            return '';
+        } catch (\moodle_exception $exception) {
+            return $exception->errorcode;
+        } finally {
+            unset($_REQUEST['pagecontent']);
+        }
+    }
+
+    /**
+     * A draft area holding one file, uploaded by the current user.
+     *
+     * @param string $filename File name
+     * @return int The draft item id
+     */
+    private function draft_with(string $filename): int {
+        global $USER;
+
+        $draftitemid = file_get_unused_draft_itemid();
+        get_file_storage()->create_file_from_string(
+            [
+                'contextid' => \core\context\user::instance((int) $USER->id)->id,
+                'component' => 'user',
+                'filearea' => 'draft',
+                'itemid' => $draftitemid,
+                'filepath' => '/',
+                'filename' => $filename,
+            ],
+            'bytes of ' . $filename
+        );
+
+        return $draftitemid;
+    }
+
+    /**
+     * The names of the files in one page's live pagecontent area.
+     *
+     * @param \core\context $context The page's context
+     * @param int $pageid Page id
+     * @return array Sorted file names
+     */
+    private function area_names(\core\context $context, int $pageid): array {
+        $files = get_file_storage()->get_area_files($context->id, 'local_page', 'pagecontent', $pageid, 'filename', false);
+        $names = array_values(array_map(static fn (\stored_file $file): string => $file->get_filename(), $files));
+        sort($names);
+        return $names;
+    }
+
+    /**
+     * A save refused under the lock leaves the page's live files as they were; the same save accepted replaces them.
+     *
+     * Two refusals reach menuname_taken after the form has validated: the slug taken by another save
+     * between the form's check and the lock (the race the lock exists for), and the lock not granted
+     * in time. Both are produced by {@see racing_lock_factory}, the other save's write running at the
+     * moment this save asks for the lock. The draft's file replaces the page's own in the control,
+     * so the refusals' unchanged area is the guard at work and not a save that never writes files.
+     *
+     * @return void
+     */
+    public function test_a_save_refused_under_the_lock_leaves_the_live_files_alone(): void {
+        global $CFG, $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $this->set_router(false);
+        $CFG->lock_factory = racing_lock_factory::class;
+        $categoryid = (int) $this->getDataGenerator()->create_category()->id;
+        $context = \core\context\coursecat::instance($categoryid);
+        $contextid = \local_page\local\scope::stored_contextid($context);
+        $generator = $this->getDataGenerator()->get_plugin_generator('local_page');
+        $oldtext = '<p><img src="@@PLUGINFILE@@/old.png"></p>';
+        $page = $generator->create_category_page($categoryid, ['menuname' => 'handbook', 'pagecontent' => $oldtext]);
+        $pageid = (int) $page->id;
+        get_file_storage()->create_file_from_string(
+            [
+                'contextid' => $context->id,
+                'component' => 'local_page',
+                'filearea' => 'pagecontent',
+                'itemid' => $pageid,
+                'filepath' => '/',
+                'filename' => 'old.png',
+            ],
+            'bytes of old.png'
+        );
+        $newtext = '<p><img src="@@PLUGINFILE@@/new.png"></p>';
+
+        // The slug lost to another save between the form's check and the lock.
+        racing_lock_factory::reset(static function () use ($generator, $categoryid): void {
+            $generator->create_category_page($categoryid, ['menuname' => 'handbook-2']);
+        });
+        $code = $this->submit($context, $pageid, 'handbook-2', $contextid, $this->draft_with('new.png'), $newtext);
+        $this->assertSame('menuname_taken', $code, 'Precondition: the save lost the race.');
+        $this->assertSame(['old.png'], $this->area_names($context, $pageid), 'lost race: the live area is untouched');
+        $this->assertSame($oldtext, $DB->get_field('local_page', 'pagecontent', ['id' => $pageid]));
+        $this->assertSame('handbook', $DB->get_field('local_page', 'menuname', ['id' => $pageid]));
+
+        // The lock not granted in time: another save still holds it.
+        racing_lock_factory::reset(null, false);
+        $code = $this->submit($context, $pageid, 'handbook-3', $contextid, $this->draft_with('new.png'), $newtext);
+        $this->assertSame('menuname_taken', $code, 'Precondition: the lock was refused.');
+        $this->assertSame(['old.png'], $this->area_names($context, $pageid), 'lock refused: the live area is untouched');
+
+        // Control: the same save, granted the lock and a free slug, replaces the file and the text together.
+        racing_lock_factory::reset();
+        $code = $this->submit($context, $pageid, 'handbook-3', $contextid, $this->draft_with('new.png'), $newtext);
+        $this->assertSame('redirecterrordetected', $code, 'control: the save reached its end');
+        $this->assertSame(['new.png'], $this->area_names($context, $pageid), 'control: the draft replaced the area');
+        $this->assertStringContainsString('new.png', $DB->get_field('local_page', 'pagecontent', ['id' => $pageid]));
+    }
+
+    /**
+     * A save that waited for the lock reads the page again and refuses one moved or deleted meanwhile.
+     *
+     * The other writer runs at the moment this save asks for the lock ({@see racing_lock_factory}):
+     * a category delete moving the page to another context, then a move to the bin. Either way the
+     * row stays as the other writer left it and the old context's file area is not written. The
+     * control, with no other writer, is the save that replaces the file, so the untouched area is
+     * the re-read at work and not a save that never writes files.
+     *
+     * @return void
+     */
+    public function test_a_save_rereads_the_page_under_the_lock(): void {
+        global $CFG, $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $this->set_router(false);
+        $CFG->lock_factory = racing_lock_factory::class;
+        $categoryid = (int) $this->getDataGenerator()->create_category()->id;
+        $context = \core\context\coursecat::instance($categoryid);
+        $contextid = \local_page\local\scope::stored_contextid($context);
+        $elsewhere = \core\context\coursecat::instance((int) $this->getDataGenerator()->create_category()->id);
+        $elsewhereid = \local_page\local\scope::stored_contextid($elsewhere);
+        $generator = $this->getDataGenerator()->get_plugin_generator('local_page');
+        $page = $generator->create_category_page($categoryid, ['menuname' => 'handbook', 'pagecontent' => '<p>Old</p>']);
+        $pageid = (int) $page->id;
+        $newtext = '<p><img src="@@PLUGINFILE@@/new.png"></p>';
+
+        // Moved to another context while this save waited for the lock.
+        racing_lock_factory::reset(static function () use ($DB, $pageid, $elsewhereid): void {
+            $DB->set_field('local_page', 'contextid', $elsewhereid, ['id' => $pageid]);
+        });
+        $code = $this->submit($context, $pageid, 'handbook', $contextid, $this->draft_with('new.png'), $newtext);
+        $this->assertSame('pagechangedwhilesaving', $code, 'moved: the save is refused');
+        $this->assertSame($elsewhereid, (int) $DB->get_field('local_page', 'contextid', ['id' => $pageid]));
+        $this->assertSame([], $this->area_names($context, $pageid), 'moved: the old context gets no files');
+        $this->assertSame('<p>Old</p>', $DB->get_field('local_page', 'pagecontent', ['id' => $pageid]));
+
+        // Moved to the bin while this save waited for the lock.
+        $DB->set_field('local_page', 'contextid', $contextid, ['id' => $pageid]);
+        racing_lock_factory::reset(static function () use ($DB, $pageid): void {
+            $DB->set_field('local_page', 'deleted', 1, ['id' => $pageid]);
+        });
+        $code = $this->submit($context, $pageid, 'handbook', $contextid, $this->draft_with('new.png'), $newtext);
+        $this->assertSame('pagechangedwhilesaving', $code, 'deleted: the save is refused');
+        $this->assertSame([], $this->area_names($context, $pageid), 'deleted: no files are written');
+        $DB->set_field('local_page', 'deleted', 0, ['id' => $pageid]);
+
+        // Control: nobody else writes, and the same save replaces the file and the text.
+        racing_lock_factory::reset();
+        $code = $this->submit($context, $pageid, 'handbook', $contextid, $this->draft_with('new.png'), $newtext);
+        $this->assertSame('redirecterrordetected', $code, 'control: the save reached its end');
+        $this->assertSame(['new.png'], $this->area_names($context, $pageid), 'control: the draft replaced the area');
+    }
+
+    /**
+     * A new page is created in the context the form was opened for, never in the contextid the browser posts.
+     *
+     * Two actors: an administrator, who may write in both categories, so only the rule keeps the page
+     * out of the posted one; and a manager of the form's category alone. Either save may end in the
+     * form's category or in a refusal, never in the other category. The control posts the form's own
+     * context and creates the page there, so the absence in the posted category is not a save that
+     * writes nowhere.
+     *
+     * @return void
+     */
+    public function test_a_new_page_is_created_in_the_forms_context_not_the_posted_one(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->set_router(false);
+        $formcontext = \core\context\coursecat::instance((int) $this->getDataGenerator()->create_category()->id);
+        $posted = \core\context\coursecat::instance((int) $this->getDataGenerator()->create_category()->id);
+        $formcontextid = \local_page\local\scope::stored_contextid($formcontext);
+        $postedid = \local_page\local\scope::stored_contextid($posted);
+
+        $manager = $this->getDataGenerator()->create_user();
+        $roleid = $this->getDataGenerator()->create_role();
+        $this->getDataGenerator()->create_role_capability(
+            $roleid,
+            ['local/page:managecategorypages' => 'allow'],
+            $formcontext
+        );
+        role_assign($roleid, $manager->id, $formcontext->id);
+        accesslib_clear_all_caches_for_unit_testing();
+
+        foreach (['administrator' => get_admin(), 'category manager' => $manager] as $who => $user) {
+            $this->setUser($user);
+            $menuname = 'tampered-' . (int) $user->id;
+            $this->submit($formcontext, 0, $menuname, $postedid, file_get_unused_draft_itemid(), '<p>Body</p>');
+
+            $this->assertSame(
+                0,
+                $DB->count_records('local_page', ['menuname' => $menuname, 'contextid' => $postedid]),
+                "{$who}: nothing is created in the posted context"
+            );
+            $this->assertSame(
+                $DB->count_records('local_page', ['menuname' => $menuname]),
+                $DB->count_records('local_page', ['menuname' => $menuname, 'contextid' => $formcontextid]),
+                "{$who}: whatever was created is in the form's context"
+            );
+        }
+
+        // Control: the administrator's save, posting the form's own context, creates the page there.
+        $this->setAdminUser();
+        $code = $this->submit($formcontext, 0, 'honest', $formcontextid, file_get_unused_draft_itemid(), '<p>Body</p>');
+        $this->assertSame('redirecterrordetected', $code, 'control: the save reached its end');
+        $this->assertSame(1, $DB->count_records('local_page', ['menuname' => 'honest', 'contextid' => $formcontextid]));
     }
 }

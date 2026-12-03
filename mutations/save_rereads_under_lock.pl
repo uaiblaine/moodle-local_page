@@ -1,0 +1,3 @@
+# save_rereads_under_lock: trust the row read before the lock, so a save that waited for a category
+# move (or followed a move to the bin) writes the page back into the context it left.
+s{                if \(!\$newpage\) \{\n                    \$current = \$DB->get_record\('local_page', \['id' => \$itemid, 'deleted' => 0\], 'id, contextid'\);\n                    if \(!\$current \|\| \(int\) \$current->contextid !== \(int\) \$recordpage->contextid\) \{\n                        throw new \\moodle_exception\('pagechangedwhilesaving', 'local_page'\);\n                    \}\n                \}\n}{}s;

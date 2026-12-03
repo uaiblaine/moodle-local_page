@@ -26,6 +26,8 @@
 // NOTE: no MOODLE_INTERNAL test here, this file may be required by behat before including /config.php.
 require_once(__DIR__ . '/../../../../lib/behat/behat_base.php');
 
+use Behat\Mink\Exception\ExpectationException;
+
 /**
  * Step definitions for local_page Behat features.
  *
@@ -139,5 +141,115 @@ class behat_local_page extends behat_base {
         $url = local_page_bin_url(\core\context\coursecat::instance($categoryid));
 
         $this->execute('behat_general::i_visit', [$url]);
+    }
+
+    /**
+     * Requests, by GET and without a session key, the deletion of a category's page from its list.
+     *
+     * The address a link in an old listing carried: pages.php?contextid=N&pagedel=M. The listing must
+     * show the page still there, not act on it.
+     *
+     * @Given /^I request by GET the deletion of the page "(?P<name>(?:[^"]|\\")*)" in the category "(?P<idnumber>(?:[^"]|\\")*)"$/
+     * @param string $name The page's name
+     * @param string $idnumber The category's idnumber
+     * @return void
+     */
+    public function i_request_by_get_the_deletion_of_the_page(string $name, string $idnumber): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/local/page/lib.php');
+
+        $categoryid = (int) $DB->get_field('course_categories', 'id', ['idnumber' => $idnumber], MUST_EXIST);
+        $pageid = (int) $DB->get_field('local_page', 'id', ['categoryid' => $categoryid, 'pagename' => $name], MUST_EXIST);
+        $url = local_page_list_url(\core\context\coursecat::instance($categoryid));
+        $url->param('pagedel', $pageid);
+
+        $this->execute('behat_general::i_visit', [$url]);
+    }
+
+    /**
+     * Requests, by GET and without a session key, the restore of a page from a category's bin.
+     *
+     * @Given /^I request by GET the restore of the page "(?P<name>(?:[^"]|\\")*)" in the category "(?P<idnumber>(?:[^"]|\\")*)"$/
+     * @param string $name The page's name
+     * @param string $idnumber The category's idnumber
+     * @return void
+     */
+    public function i_request_by_get_the_restore_of_the_page(string $name, string $idnumber): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/local/page/lib.php');
+
+        $categoryid = (int) $DB->get_field('course_categories', 'id', ['idnumber' => $idnumber], MUST_EXIST);
+        $pageid = (int) $DB->get_field('local_page', 'id', ['categoryid' => $categoryid, 'pagename' => $name], MUST_EXIST);
+        $url = local_page_bin_url(\core\context\coursecat::instance($categoryid), ['action' => 'restore', 'pageid' => $pageid]);
+
+        $this->execute('behat_general::i_visit', [$url]);
+    }
+
+    /**
+     * Asserts that the pages screens refuse a category exactly as they refuse an id that names nothing.
+     *
+     * For the pages list and the recycle bin (?contextid=), the editor of a new page (?category=) and,
+     * when the category has a live page, its editor (?id=), the refusal box of the category's address
+     * must equal the one of an id that does not exist, and no part of the page, the debugging footer
+     * included, may name the category. The refusals are read here, outside the step's own exception
+     * check, which would fail on the first of them; the step ends on the front page.
+     *
+     * @Then /^the pages screens refuse the category "(?P<idnumber_string>(?:[^"]|\\")*)" as they refuse an id that names nothing$/
+     * @param string $idnumber The category's idnumber
+     * @return void
+     * @throws ExpectationException When two answers differ or a refusal names the category
+     */
+    public function the_pages_screens_refuse_the_category_as_an_id_that_names_nothing(string $idnumber): void {
+        global $DB;
+
+        $category = $DB->get_record('course_categories', ['idnumber' => $idnumber], 'id, name', MUST_EXIST);
+        $contextid = (int) \core\context\coursecat::instance((int) $category->id)->id;
+        $nocontext = (int) $DB->get_field_sql('SELECT MAX(id) FROM {context}') + 1000;
+        $nocategory = (int) $DB->get_field_sql('SELECT MAX(id) FROM {course_categories}') + 1000;
+        $nopage = (int) $DB->get_field_sql('SELECT MAX(id) FROM {local_page}') + 1000;
+
+        $pairs = [
+            ['/local/page/pages.php', ['contextid' => $contextid], ['contextid' => $nocontext]],
+            ['/local/page/bin.php', ['contextid' => $contextid], ['contextid' => $nocontext]],
+            ['/local/page/edit.php', ['category' => (int) $category->id], ['category' => $nocategory]],
+        ];
+        $pageids = $DB->get_fieldset_select('local_page', 'id', 'categoryid = ? AND deleted = 0', [(int) $category->id]);
+        if ($pageids) {
+            $pairs[] = ['/local/page/edit.php', ['id' => (int) reset($pageids)], ['id' => $nopage]];
+        }
+
+        foreach ($pairs as [$script, $existing, $missing]) {
+            [$existingbox, $existingtext] = $this->refusal_at(new moodle_url($script, $existing));
+            [$missingbox] = $this->refusal_at(new moodle_url($script, $missing));
+            if ($existingbox !== $missingbox) {
+                throw new ExpectationException(
+                    "{$script} answers the category '{$existingbox}' and a missing id '{$missingbox}'",
+                    $this->getSession()
+                );
+            }
+            if (str_contains($existingtext, (string) $category->name)) {
+                throw new ExpectationException("{$script} names the category it refused", $this->getSession());
+            }
+        }
+
+        $this->getSession()->visit($this->locate_path('/'));
+    }
+
+    /**
+     * Visits an address that must refuse, and reads the refusal.
+     *
+     * @param moodle_url $url The address
+     * @return array The refusal box's text, and the whole page's text
+     * @throws ExpectationException When the address does not refuse
+     */
+    private function refusal_at(moodle_url $url): array {
+        $this->getSession()->visit($this->locate_path($url->out_as_local_url(false)));
+        $page = $this->getSession()->getPage();
+        $box = $page->find('xpath', "//div[@data-rel='fatalerror']");
+        if (!$box) {
+            throw new ExpectationException('No refusal at ' . $url->out_as_local_url(false), $this->getSession());
+        }
+
+        return [trim($box->getText()), $page->getText()];
     }
 }

@@ -54,6 +54,23 @@ Feature: Authoring the custom pages that belong to a course category
     Then "Category" "link" should exist in the ".secondary-navigation" "css_element"
     And "Custom pages" "link" should not exist in current page administration
 
+  Scenario: A manager meets the same refusal for a category they do not manage as for an id that names nothing
+    # The category is hidden and the debugging footer is on: the old order printed the category's name
+    # in the heading and in that footer before the capability refused it.
+    Given the following "categories" exist:
+      | name          | category | idnumber | visible |
+      | Secret campus | 0        | CAT3     | 0       |
+    And the following "local_page > pages" exist:
+      | pagename     | menuname | category |
+      | Secret plans | plans    | CAT3     |
+    And the following config values are set as admin:
+      | debugpageinfo | 1 |
+    And I log in as "manager1"
+    Then the pages screens refuse the category "CAT3" as they refuse an id that names nothing
+    # Control: the manager's own category opens, with its name in the heading.
+    When I visit the pages list of the category "CAT1"
+    Then I should see "Alpha campus" in the ".page-context-header" "css_element"
+
   Scenario: A visitor opening the editor meets the login page whether or not the category exists
     # The two answers must be the same: an error for a category id that does not exist beside the
     # login page for one that does would tell a visitor which ids exist.

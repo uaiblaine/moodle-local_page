@@ -18,8 +18,8 @@
  * The recycle bin of the site's pages or of one course category's.
  *
  * Restoring posts the restore form. Deleting permanently and emptying answer a GET with core's
- * confirmation, whose continue button posts back with the session key and confirm=1. Every action
- * acts on this context's bin only ({@see \local_page\local\bin}).
+ * confirmation, whose continue button posts back with the session key and confirm=1. Nothing is
+ * written on a GET, and every action acts on this context's bin only ({@see \local_page\local\bin}).
  *
  * @package    local_page
  * @copyright  2026 Anderson Blaine
@@ -44,14 +44,9 @@ if (isguestuser()) {
     redirect(get_login_url());
 }
 
-if ($contextid > 0) {
-    $context = \core\context::instance_by_id($contextid, MUST_EXIST);
-    if ($context->contextlevel != CONTEXT_SYSTEM && $context->contextlevel != CONTEXT_COURSECAT) {
-        throw new moodle_exception('invalidcontext');
-    }
-} else {
-    $context = \core\context\system::instance();
-}
+// Authorised before anything about the context reaches the page, with one answer to every refusal,
+// as pages.php does ({@see \local_page\local\scope::require_manageable()}).
+$context = \local_page\local\scope::require_manageable($contextid);
 $binurl = local_page_bin_url($context);
 
 if ($context->contextlevel == CONTEXT_COURSECAT) {
@@ -66,9 +61,10 @@ $PAGE->set_url($binurl);
 $PAGE->set_pagelayout('base');
 $PAGE->set_title(get_string('recyclebin', 'local_page'));
 
-require_capability(\local_page\local\scope::capability($context), $context);
+// Every action that writes is posted: a link followed by GET only ever reaches the list or a confirmation.
+$posted = (bool) data_submitted();
 
-if ($action === 'restore') {
+if ($action === 'restore' && $posted) {
     require_sesskey();
     $restored = bin::restore($pageid, $context);
     $a = (object) [
@@ -84,7 +80,7 @@ if ($action === 'restore') {
 }
 
 if ($action === 'purge' || $action === 'empty') {
-    if ($confirm) {
+    if ($confirm && $posted) {
         require_sesskey();
         if ($action === 'purge') {
             bin::purge($pageid, $context);
