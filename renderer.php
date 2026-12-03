@@ -260,8 +260,9 @@ class local_page_renderer extends plugin_renderer_base {
              * returned row, never from the post. The context is never the posted one either: an
              * existing page is written in its stored row's context (local_page_save_target_context()),
              * and a new page in the context this form was built for, which edit.php derived from
-             * its own URL and checked the capability in. The hidden contextid travels through the
-             * browser, and honouring it would create a page in a category the form never named.
+             * its own URL and checked the capability in. The form carries no context field: a posted
+             * contextid is ignored, since honouring it would create a page in a category the form
+             * never named.
              */
             $formcontextid = \local_page\local\scope::stored_contextid($formcontext);
             $editable = local_page_require_editable_page((int) $data->id, $formcontextid);

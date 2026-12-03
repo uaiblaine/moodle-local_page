@@ -874,9 +874,15 @@ function local_page_pluginfile($course, $birecordorcm, $context, $filearea, $arg
         /*
          * The ogimage itemid is the page id, so the row decides whether the image is published;
          * without it the image of a draft, archived, expired or deleted page would be served to
-         * anyone who guessed the id.
+         * anyone who guessed the id. The row has to be a page of THIS context: page ids are unique
+         * across the whole table, so the itemid alone would let one context hand out another's
+         * image, and a row whose stored context is gone would reach the read rule, which cannot
+         * resolve it. Read in the stored convention, where a site-wide page keeps 0.
          */
-        $ogimagepage = $DB->get_record('local_page', ['id' => (int) $itemid]);
+        $ogimagepage = $DB->get_record('local_page', [
+            'id' => $itemid,
+            'contextid' => \local_page\local\scope::stored_contextid($context),
+        ]);
         if (!$ogimagepage || !local_page_ogimage_is_servable($ogimagepage)) {
             return false;
         }
@@ -887,17 +893,6 @@ function local_page_pluginfile($course, $birecordorcm, $context, $filearea, $arg
          * guessable name, so publication state alone would hand a restricted page's image to anybody.
          */
         if (!local_page_user_can_view_page($ogimagepage)) {
-            return false;
-        }
-
-        /*
-         * ...and it has to be a page of THIS context. Page ids are unique across the whole table,
-         * so the itemid alone would let one context hand out another's image whenever a file
-         * happened to sit under that id — a category context serving a site-wide page's image, or
-         * the reverse. The comparison goes through scope::context() because a system page stores 0
-         * in the column rather than the system context id.
-         */
-        if ((int) \local_page\local\scope::context($ogimagepage)->id !== (int) $context->id) {
             return false;
         }
 

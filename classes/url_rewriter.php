@@ -51,7 +51,16 @@ class url_rewriter implements \core\output\url_rewriter {
         }
 
         $params = $url->params();
-        if (empty($params['menuname']) || !is_string($params['menuname']) || !empty($params['id'])) {
+        /*
+         * index.php answers a category request whenever ?category= is set, whatever ?menuname= says,
+         * so such an address is not a site page's and keeps its form.
+         */
+        if (
+            empty($params['menuname'])
+            || !is_string($params['menuname'])
+            || !empty($params['id'])
+            || !empty($params['category'])
+        ) {
             return $url;
         }
 
