@@ -128,6 +128,14 @@ $string['page:addpages'] = 'Add and edit custom site pages and empty their recyc
 $string['page:managecategorypages'] = 'Create and edit the custom pages that belong to a course category. Holders author pages only in the categories where they hold the capability; the site-wide pages stay with \'Add and edit custom site pages\'. Declared as RISK_SPAM because a page carries author-written text, and RISK_DATALOSS because its holder empties the category\'s recycle bin.';
 $string['page:publishcategorypages'] = 'Publish a category page to visitors who are not logged in. Deliberately separate from authoring: writing a page and putting it in front of the open web are different acts, and a role may be trusted with one and not the other. Declared now and enforced by the publishing gate that follows it.';
 $string['page_content_description'] = 'Enter the content for the page here.';
+$string['page_content_description_help'] = 'The body of the page, with the images and files placed in it.
+
+* **Files in the page** follow the page: while it is unpublished, outside its dates, limited by "Required capability" or "Only Logged In", or in the recycle bin, readers who may not see the page cannot open them either.
+* **H5P packages are the exception.** Moodle\'s H5P player opens a package without asking this page. On a category page anybody can play it from its address, without logging in unless the site requires login everywhere; on a site page, anybody logged in. The address shows the category, the page\'s number and the file\'s name, and the pictures and videos inside the package can be reached by number once it has been played.
+
+**Example:** an H5P quiz placed in a page that is still a draft can be played before the page is published by somebody who has, or guesses, its address.
+
+Put interactive content that must stay restricted in an H5P activity inside a course, and link to it from the page.';
 $string['page_name'] = 'Title of the Page';
 $string['pagechangedwhilesaving'] = 'This page was moved or deleted while you were saving it. Open it again from the list of pages and repeat your changes.';
 $string['pagedate_description'] = 'Select the date when this page will be published - a future date will restrict access until that date.';

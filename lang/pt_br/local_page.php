@@ -127,6 +127,14 @@ $string['page:addpages'] = 'Adicionar e editar páginas personalizadas do site e
 $string['page:managecategorypages'] = 'Criar e editar as páginas personalizadas que pertencem a uma categoria de cursos. Quem tem esta permissão edita páginas apenas nas categorias em que ela foi concedida; as páginas do site continuam sob \'Adicionar e editar páginas personalizadas do site\'. Declarada como RISK_SPAM porque a página carrega texto escrito pelo autor, e como RISK_DATALOSS porque quem a possui esvazia a lixeira da categoria.';
 $string['page:publishcategorypages'] = 'Publicar uma página de categoria para visitantes não autenticados. Propositalmente separada da edição: escrever uma página e colocá-la diante da web aberta são atos diferentes, e um papel pode merecer confiança para um e não para o outro. Declarada agora e aplicada pela verificação de publicação que vem a seguir.';
 $string['page_content_description'] = 'Informe aqui o conteúdo da página.';
+$string['page_content_description_help'] = 'O corpo da página, com as imagens e os arquivos colocados nele.
+
+* **Arquivos da página** seguem a página: enquanto ela não está publicada, está fora das datas, é limitada por "Capacidade obrigatória" ou "Somente usuários autenticados", ou está na lixeira, quem não pode ver a página também não consegue abri-los.
+* **Pacotes H5P são a exceção.** O reprodutor de H5P do Moodle abre um pacote sem consultar esta página. Numa página de categoria, qualquer pessoa pode reproduzi-lo pelo endereço, sem entrar no site, a menos que o site exija autenticação em todas as páginas; numa página do site, qualquer usuário autenticado. O endereço mostra a categoria, o número da página e o nome do arquivo, e as imagens e os vídeos de dentro do pacote podem ser alcançados por número depois que ele é reproduzido.
+
+**Exemplo:** um questionário H5P colocado numa página que ainda é um rascunho pode ser reproduzido antes da publicação por quem tiver, ou adivinhar, o endereço.
+
+Coloque o conteúdo interativo que precisa continuar restrito numa atividade H5P dentro de um curso e crie um link para ela na página.';
 $string['page_name'] = 'Título da página';
 $string['pagechangedwhilesaving'] = 'Esta página foi movida ou excluída enquanto você a salvava. Abra-a de novo pela lista de páginas e refaça suas alterações.';
 $string['pagedate_description'] = 'Selecione a data em que esta página será publicada — uma data no futuro restringe o acesso até essa data.';

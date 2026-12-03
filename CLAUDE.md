@@ -462,6 +462,17 @@ docs/nginx-runbook.md  The optional production NGINX steps (router fallback, roo
   service `core_course_delete_categories` wraps the whole deletion in one delegated transaction, so
   none of this arises through it. Making the copy idempotent (skip a file the target already holds)
   would close the window; it was left out because stage 9 changes no code.
+- **An H5P package in a page is NOT guarded by the page, and that is the accepted behaviour** (SEC-01,
+  owner, 2026-12-03, option "document it" over refusing `.h5p` in pages). `/h5p/embed.php` reads the
+  package through `\core_h5p\api::get_content_from_pluginfile_url()`, whose
+  `can_access_pluginfile_hash()` checks only the context level (a category: nothing unless
+  `forcelogin`; the system context: logged in, not a guest) and never calls
+  `local_page_pluginfile()`; the deployed content files (`core_h5p`/`content`, by sequential h5p id)
+  go through the same check. The `.h5p` redirect in `local_page_pluginfile()` is a convenience, not a
+  guard. The README section "H5P packages in a page" and `page_content_description_help` tell
+  administrators and authors; keep them in step with any change here. Closing it means refusing
+  `.h5p` in the editor and the save, dropping that redirect and deleting the deployments of pages'
+  packages (`files::forget_h5p()`).
 - **Other plugins declare the same category callbacks and run first.** `local_dimensions`
   (alphabetically before `local_page`) implements `pre_course_category_delete_move()` on the fleet
   stacks and dies on a root target with a database error of its own. `lib_test`'s root test therefore
