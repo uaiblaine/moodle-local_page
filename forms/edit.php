@@ -276,6 +276,8 @@ class pages_edit_product_form extends moodleform {
 
         // Page content is optional, so no required validation rule.
         $mform->setType('pagecontent', PARAM_RAW); // Set the type for page content.
+        // The help names the one kind of file the page's rules do not reach: H5P packages.
+        $mform->addHelpButton('pagecontent', 'page_content_description', 'local_page');
 
         // Content HTML field.
         $mform->addElement(

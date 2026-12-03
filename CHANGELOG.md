@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## [1.0.10+uai.23] - 2026-12-03
+
+Documentation of a known limitation (SEC-01). No code path, upgrade step or table changes.
+
+### Changed
+- **The editor's content field has a help text** saying that an H5P package placed in a page is not
+  hidden by the page: Moodle's H5P player opens it under core's rule for the context alone, so a
+  category page's package plays for anybody with its address and a site page's for anybody logged
+  in, whatever the page's status, dates or access settings. The README describes it under
+  "H5P packages in a page", with the way to keep such content restricted (an H5P activity in a
+  course). The version bump refreshes the string cache.
+
 ## [1.0.10+uai.22] - 2026-12-02
 
 Hardening from the re-audit of the 2026-12-02 fixes (R-02, R-03). No upgrade step and no table changes.

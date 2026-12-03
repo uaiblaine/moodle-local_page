@@ -842,6 +842,9 @@ function local_page_pluginfile($course, $birecordorcm, $context, $filearea, $arg
         // Special handling for H5P files - integrate with Moodle's H5P system
         // This allows H5P content uploaded to pages to be properly displayed
         // through Moodle's core H5P embed functionality.
+        // This branch guards nothing for H5P: the player at /h5p/embed.php reads the package from the
+        // file store and never calls this callback, so it asks only core's context-level rule
+        // ({@see \core_h5p\api::can_access_pluginfile_hash()}). Accepted as documented (SEC-01).
         if ($file && !$file->is_directory() && \core_text::strtolower(pathinfo($filename, PATHINFO_EXTENSION)) === 'h5p') {
             // Close the session to prevent locking issues.
             \core\session\manager::write_close();
