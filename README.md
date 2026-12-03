@@ -32,6 +32,26 @@ This module allows users to create and manage custom pages within Moodle. It pro
   over* (`\local_page\task\purge_deleted_pages`, daily) deletes it permanently. 0 keeps deleted
   pages until somebody deletes them by hand.
 
+## H5P packages in a page
+
+A page's rules (its status and dates, "Only Logged In", "Required capability", the recycle bin) also
+decide who may open the files placed in it, with one exception: an H5P package. Moodle plays an H5P
+package through its own player (`/h5p/embed.php`), which reads the file directly and never asks this
+plugin, so only core's rule for the page's context applies:
+
+- **A category page's package** plays for anybody who has its address, without logging in, unless the
+  site requires login everywhere (`forcelogin`).
+- **A site page's package** plays for anybody logged in who is not a guest.
+
+The address names the context, the page's number and the file's name; once a package has been played,
+the pictures and videos inside it can also be reached by the number core gave the package. So an H5P
+package in a draft, scheduled, restricted or deleted page is not hidden by the page. Nothing else in
+the page leaks this way: its text and its other files follow the page.
+
+This is a known limitation, accepted on purpose: closing it would mean refusing H5P packages in pages
+altogether. Interactive content that must stay restricted belongs in an H5P activity inside a course,
+linked from the page. The editor's help for the page's content says the same to authors.
+
 ## Recycle bin
 
 Deleting a page moves it to the recycle bin of its own context: the site's pages to the site's bin,
