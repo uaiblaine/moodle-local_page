@@ -6,6 +6,8 @@
 - The editor no longer fills a `contextid` value into its defaults: the hidden field it fed was
   removed in 1.0.10+uai.22, and nothing read the value since. No change in what the form shows or
   saves.
+- The page content field is labelled "Page content" ("Conteúdo da página"). Its help popup took the label as
+  its title, which read "Enter the content for the page here."
 
 ## [1.0.10+uai.23] - 2026-12-03
 

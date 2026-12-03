@@ -127,7 +127,7 @@ $string['onlyloggedin_publishlocked'] = 'Publishing to visitors who are not logg
 $string['page:addpages'] = 'Add and edit custom site pages and empty their recycle bin (trusted HTML, raw head meta and Content HTML; declared as RISK_XSS and RISK_DATALOSS). Only the manager role has it by default; assign it only to roles that may put arbitrary markup in front of every visitor.';
 $string['page:managecategorypages'] = 'Create and edit the custom pages that belong to a course category. Holders author pages only in the categories where they hold the capability; the site-wide pages stay with \'Add and edit custom site pages\'. Declared as RISK_SPAM because a page carries author-written text, and RISK_DATALOSS because its holder empties the category\'s recycle bin.';
 $string['page:publishcategorypages'] = 'Publish a category page to visitors who are not logged in. Deliberately separate from authoring: writing a page and putting it in front of the open web are different acts, and a role may be trusted with one and not the other. Declared now and enforced by the publishing gate that follows it.';
-$string['page_content_description'] = 'Enter the content for the page here.';
+$string['page_content_description'] = 'Page content';
 $string['page_content_description_help'] = 'The body of the page, with the images and files placed in it.
 
 * **Files in the page** follow the page: while it is unpublished, outside its dates, limited by "Required capability" or "Only Logged In", or in the recycle bin, readers who may not see the page cannot open them either.
