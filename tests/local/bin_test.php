@@ -287,6 +287,85 @@ final class bin_test extends \advanced_testcase {
     }
 
     /**
+     * A fresh user holding exactly the given capabilities, at one context and nowhere else.
+     *
+     * @param array $capabilities Capability names
+     * @param \core\context $context Context to grant and assign the role at
+     * @return \stdClass The user record
+     */
+    private function user_holding_at(array $capabilities, \core\context $context): \stdClass {
+        $user = $this->getDataGenerator()->create_user();
+        $roleid = $this->getDataGenerator()->create_role();
+        $this->getDataGenerator()->create_role_capability(
+            $roleid,
+            array_fill_keys($capabilities, 'allow'),
+            $context
+        );
+        role_assign($roleid, $user->id, $context->id);
+        accesslib_clear_all_caches_for_unit_testing();
+
+        return $user;
+    }
+
+    /**
+     * A restore by an author who may not publish brings a public category page back for logged-in
+     * users only, as a save by that author would; a publisher's restore keeps it public.
+     *
+     * The page was public when a publisher deleted it: the stored onlyloggedin = 0 is the convenient
+     * fact, and who restores it is the one the save path's gate reads.
+     *
+     * @return void
+     */
+    public function test_restore_applies_the_publish_gate_of_the_save_path(): void {
+        $this->resetAfterTest();
+
+        $context = $this->category_context();
+        $author = $this->user_holding_at(['local/page:managecategorypages'], $context);
+        $publisher = $this->user_holding_at(
+            ['local/page:managecategorypages', 'local/page:publishcategorypages'],
+            $context
+        );
+
+        $this->setAdminUser();
+        $byauthor = $this->page_with_files($context, ['onlyloggedin' => 0]);
+        $bypublisher = $this->page_with_files($context, ['onlyloggedin' => 0]);
+        bin::delete($byauthor, $context);
+        bin::delete($bypublisher, $context);
+
+        $this->setUser($author);
+        $this->assertFalse(has_capability('local/page:publishcategorypages', $context), 'Precondition: may not publish.');
+        bin::restore($byauthor, $context);
+        $this->assertSame(0, (int) $this->row($byauthor)->deleted);
+        $this->assertSame(1, (int) $this->row($byauthor)->onlyloggedin);
+
+        // Control: a publisher's restore leaves the page as it was.
+        $this->setUser($publisher);
+        bin::restore($bypublisher, $context);
+        $this->assertSame(0, (int) $this->row($bypublisher)->deleted);
+        $this->assertSame(0, (int) $this->row($bypublisher)->onlyloggedin);
+    }
+
+    /**
+     * A site-wide page is governed by local/page:addpages alone: a restore leaves its audience alone.
+     *
+     * @return void
+     */
+    public function test_restore_leaves_a_site_wide_pages_audience_alone(): void {
+        $this->resetAfterTest();
+
+        $system = \context_system::instance();
+        $this->setAdminUser();
+        $pageid = $this->page_with_files($system, ['onlyloggedin' => 0]);
+        bin::delete($pageid, $system);
+
+        $this->setUser($this->user_holding_at(['local/page:addpages'], $system));
+        bin::restore($pageid, $system);
+
+        $this->assertSame(0, (int) $this->row($pageid)->deleted);
+        $this->assertSame(0, (int) $this->row($pageid)->onlyloggedin);
+    }
+
+    /**
      * Deleting permanently removes the row, both file areas and the short code, and only from the bin.
      *
      * @return void

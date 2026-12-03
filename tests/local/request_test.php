@@ -203,12 +203,17 @@ final class request_test extends \advanced_testcase {
             $this->assert_refused($answer, $this->category_address($categoryid, $slug), "visitor at {$slug}");
         }
 
-        // The page's own id address answers the visitor the same way.
+        /*
+         * The page's own id address answers the visitor the same way, with the router configured: there
+         * a reader of the page is moved to its route, and that move must not come before the rules.
+         */
+        $this->set_router(true);
         unset($SESSION->wantsurl);
         $this->fresh_page();
         $byid = request::legacy((int) $members->id, '', public_predicate::class);
         $wantsurl = (new \moodle_url('/local/page/index.php', ['id' => (int) $members->id]))->out(false);
         $this->assert_refused($byid, $wantsurl, 'visitor at the members page by id');
+        $this->set_router(false);
 
         // A logged-in user meets the rules, never the redirect.
         $this->setUser($user);
@@ -469,6 +474,8 @@ final class request_test extends \advanced_testcase {
      * @return void
      */
     public function test_an_access_level_is_applied_at_every_address(): void {
+        global $SESSION;
+
         $this->resetAfterTest();
         $this->set_router(false);
         $categoryid = (int) $this->getDataGenerator()->create_category()->id;
@@ -487,21 +494,23 @@ final class request_test extends \advanced_testcase {
             'category page by slug' => fn() => request::category($categoryid, 0, 'creators', public_predicate::class),
         ];
 
-        $this->setUser(null);
+        // A visitor is sent to log in, at either address of the site-wide page: one refusal for every withheld page.
+        $this->become_visitor();
         $this->fresh_page();
-        $answer = $asks['site page by id']();
-        $this->assertFalse($answer->canview, 'visitor, site page by id');
-        $body = local_page_render_view($answer);
-        $this->assertStringNotContainsString('Creators only', $body, 'visitor: the body is withheld');
-        $this->assertStringContainsString(get_string('noaccess', 'local_page'), $body, 'visitor: the "no access" page');
+        $this->assert_refused($asks['site page by id'](), links::legacy((int) $sitepage->id)->out(false), 'visitor, by id');
+        unset($SESSION->wantsurl);
         $this->fresh_page();
-        $this->assertFalse($asks['site page by slug']()->canview, 'visitor, site page by slug');
+        $this->assert_refused($asks['site page by slug'](), links::legacy_menuname('creators')->out(false), 'visitor, by slug');
 
         $this->setUser($this->getDataGenerator()->create_user());
         foreach ($asks as $label => $ask) {
             $this->fresh_page();
             $this->assertFalse($ask()->canview, "plain user, {$label}");
         }
+        $this->fresh_page();
+        $body = local_page_render_view($asks['site page by id']());
+        $this->assertStringNotContainsString('Creators only', $body, 'plain user: the body is withheld');
+        $this->assertStringContainsString(get_string('noaccess', 'local_page'), $body, 'plain user: the "no access" page');
 
         $creator = $this->getDataGenerator()->create_user();
         $roleid = $this->getDataGenerator()->create_role();
@@ -560,6 +569,83 @@ final class request_test extends \advanced_testcase {
             $this->assertSame((int) $sitepage->id, (int) $answer->page->id);
         }
         $this->assertSame(0, public_predicate::calls(), 'Never asked about a site-wide row.');
+    }
+
+    /**
+     * A visitor meets one answer on the ?id= and ?menuname= addresses for everything they may not read.
+     *
+     * The id address can only look the row up before it decides, so what keeps an anonymous client
+     * from sorting ids into category pages, site-wide pages and nothing is that every one of those
+     * answers alike: the login refusal, with wantsurl the address asked for. Nine ways to be
+     * withheld, for a visitor and for the guest account. The controls are a readable site-wide page
+     * and a readable page of a public category, which render for the same visitor, and a logged-in
+     * user, who still gets the "no access" placeholder in the system context for a missing id.
+     *
+     * @return void
+     */
+    public function test_a_visitor_meets_one_refusal_whatever_the_legacy_address_names(): void {
+        global $DB, $PAGE, $SESSION;
+
+        $this->resetAfterTest();
+        $this->set_router(false);
+        $public = (int) $this->getDataGenerator()->create_category()->id;
+        $private = (int) $this->getDataGenerator()->create_category()->id;
+        $readable = $this->pages()->create_category_page($public, ['menuname' => 'handbook']);
+        $draft = $this->pages()->create_category_page($public, ['menuname' => 'draft', 'status' => 'draft']);
+        $privatepage = $this->pages()->create_category_page($private, ['menuname' => 'handbook']);
+        $deleted = $this->pages()->create_category_page($public, ['menuname' => 'gone', 'deleted' => 1]);
+        $sitepage = $this->pages()->create_page(['menuname' => 'welcome']);
+        $sitedraft = $this->pages()->create_page(['menuname' => 'plans', 'status' => 'draft']);
+        $missing = (int) $DB->get_field_sql('SELECT MAX(id) FROM {local_page}') + 1000;
+
+        $withheld = [
+            'missing id' => [$missing, ''],
+            'deleted page' => [(int) $deleted->id, ''],
+            'id 0' => [0, ''],
+            'negative id' => [-1, ''],
+            'draft in a public category' => [(int) $draft->id, ''],
+            'page of a private category' => [(int) $privatepage->id, ''],
+            'withheld site page by id' => [(int) $sitedraft->id, ''],
+            'withheld site page by menuname' => [0, 'plans'],
+            'unknown menuname' => [0, 'nosuchpage'],
+        ];
+
+        foreach (['visitor' => null, 'guest' => guest_user()] as $who => $viewer) {
+            $this->become_visitor();
+            $this->setUser($viewer);
+            public_predicate::reset([$public]);
+            $seen = [];
+            foreach ($withheld as $why => [$pageid, $menuname]) {
+                unset($SESSION->wantsurl);
+                $this->fresh_page();
+                $answer = request::legacy($pageid, $menuname, public_predicate::class);
+                $asked = $menuname !== '' ? links::legacy_menuname($menuname) : links::legacy($pageid);
+                $this->assert_refused($answer, $asked->out(false), "{$who}, {$why}");
+                $seen[$answer->status . ' ' . $answer->redirect->out(false)] = true;
+            }
+            $this->assertSame(
+                [request::STATUS_LOGIN . ' ' . get_login_url() => true],
+                $seen,
+                "{$who}: one answer for every withheld address"
+            );
+
+            // Controls: what the same viewer may read renders, at both kinds of page.
+            foreach (['readable site page' => $sitepage, 'readable category page' => $readable] as $what => $page) {
+                $this->fresh_page();
+                $answer = request::legacy((int) $page->id, '', public_predicate::class);
+                $this->assertNull($answer->redirect, "{$who}, control, {$what}: no redirect");
+                $this->assertSame(request::STATUS_OK, $answer->status, "{$who}, control, {$what}");
+                $this->assertTrue($answer->canview, "{$who}, control, {$what}: readable");
+            }
+        }
+
+        // Control: a logged-in user is not refused; a missing id is the placeholder, in the system context.
+        $this->setUser($this->getDataGenerator()->create_user());
+        $this->fresh_page();
+        $answer = request::legacy($missing, '', public_predicate::class);
+        $this->assertNull($answer->redirect, 'user, missing id: no redirect');
+        $this->assertSame(0, (int) $answer->page->id, 'user, missing id: the placeholder');
+        $this->assertSame(\context_system::instance()->id, $PAGE->context->id, 'user, missing id: the system context');
     }
 
     /**

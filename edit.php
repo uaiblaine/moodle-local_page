@@ -52,19 +52,21 @@ if (isguestuser()) {
 }
 
 /*
- * Which context this edit is in. For an existing page the stored row decides, whatever the URL
- * says; for a new page the ?category= parameter does. The row is read here only to answer that
- * question — the authoritative check is local_page_require_editable_page() below, which reads it
- * again with the deleted filter and is the call that refuses.
+ * Which context this edit is in, decided and authorised before set_category_by_id() puts anything about
+ * it on the page (the body class, the debugging footer). For an existing page the stored live row
+ * decides, whatever the URL says, and a missing, deleted or foreign row is "not found" alike; for a new
+ * page the ?category= parameter does, refused as the pages list refuses it
+ * ({@see \local_page\local\scope::require_editable()}, require_manageable()).
+ * local_page_require_editable_page() below repeats the check on the row the save path will use.
  */
-$editrow = $pageid > 0 ? $DB->get_record('local_page', ['id' => $pageid, 'deleted' => 0]) : false;
-if ($editrow) {
+if ($pageid > 0) {
+    $editrow = \local_page\local\scope::require_editable($pageid);
     $context = \local_page\local\scope::context($editrow);
     $categoryid = (int) ($editrow->categoryid ?? 0);
 } else if ($categoryid > 0) {
-    $context = \local_page\local\scope::for_category($categoryid);
+    $context = \local_page\local\scope::require_manageable_category($categoryid);
 } else {
-    $context = context_system::instance(); // Create a context instance for the system.
+    $context = \local_page\local\scope::require_manageable(0);
 }
 
 // Set PAGE variables.
@@ -142,7 +144,7 @@ echo html_writer::tag(
 echo html_writer::link(
     $previewlink,
     html_writer::tag('i', '', ['class' => 'fas fa-eye me-1']) . ' ' . get_string('preview', 'editor'),
-    ['class' => 'btn btn-sm btn-success', 'target' => '_blank']
+    ['class' => 'btn btn-sm btn-success', 'target' => '_blank', 'rel' => 'noopener noreferrer']
 );
 
 if ($contentbuildersupplement !== '') {

@@ -148,16 +148,18 @@ final class edit_form_test extends \advanced_testcase {
      * Runs validation() over one set of submitted values.
      *
      * The contextid defaults to 0, the stored convention for the site-wide scope, which is what an
-     * editor working on a site page posts.
+     * editor working on a site page posts. The slug check reads the form's own context and page,
+     * not these two posted values, so a test about it says which form it built.
      *
      * @param array $data Submitted values; the fields validation() reads default to empty.
      * @param \core\context|null $context Context the form was built for; system when omitted.
+     * @param mixed $page The stored row the form was built for, or false for a new page.
      * @return array Errors keyed by element name.
      */
-    private function errors(array $data, ?\core\context $context = null): array {
+    private function errors(array $data, ?\core\context $context = null, $page = false): array {
         $data += ['accesslevel' => '', 'menuname' => '', 'id' => 0, 'contextid' => 0];
 
-        return $this->form($context)->validation($data, []);
+        return $this->form($context, $page)->validation($data, []);
     }
 
     /**
@@ -235,6 +237,21 @@ final class edit_form_test extends \advanced_testcase {
     }
 
     /**
+     * The unknown entry is named in the message escaped, because the form prints errors as HTML.
+     *
+     * @return void
+     */
+    public function test_an_unknown_capability_is_named_escaped(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $errors = $this->errors(['accesslevel' => 'moodle/<b>x</b> & co']);
+        $this->assertArrayHasKey('accesslevel', $errors);
+        $this->assertStringContainsString('moodle/&lt;b&gt;x&lt;/b&gt; &amp; co', $errors['accesslevel']);
+        $this->assertStringNotContainsString('<b>', $errors['accesslevel']);
+    }
+
+    /**
      * An empty access level is the default and must stay acceptable.
      *
      * @return void
@@ -285,17 +302,56 @@ final class edit_form_test extends \advanced_testcase {
 
         $this->assertArrayNotHasKey(
             'menuname',
-            $this->errors(['menuname' => 'about', 'id' => (int) $page->id])
+            $this->errors(['menuname' => 'about', 'id' => (int) $page->id], null, $page)
         );
 
         /*
-         * Control: the same slug posted for a DIFFERENT page is still refused, so the acceptance
+         * Control: the same slug in the form of a DIFFERENT page is still refused, so the acceptance
          * above is the id exclusion and not the check being switched off.
          */
         $other = $this->pages()->create_page(['menuname' => 'contact']);
         $this->assertArrayHasKey(
             'menuname',
-            $this->errors(['menuname' => 'about', 'id' => (int) $other->id])
+            $this->errors(['menuname' => 'about', 'id' => (int) $other->id], null, $other)
+        );
+    }
+
+    /**
+     * The slug check reads the form's own context and page, never the posted hidden fields.
+     *
+     * The author manages category A only. Category B holds a page whose slug they want to probe;
+     * category A holds one whose slug they want to take. Posting B's context must not turn the check
+     * into a question about B, and posting the id of A's page must not exempt its slug. The control
+     * is the same slug refused in the form's own category, whatever is posted.
+     *
+     * @return void
+     */
+    public function test_the_slug_check_ignores_a_posted_context_and_id(): void {
+        $this->resetAfterTest();
+
+        $cata = $this->getDataGenerator()->create_category();
+        $catb = $this->getDataGenerator()->create_category();
+        $ctxa = \core\context\coursecat::instance($cata->id);
+        $ctxb = \core\context\coursecat::instance($catb->id);
+
+        $this->pages()->create_category_page((int) $catb->id, ['menuname' => 'secret']);
+        $ina = $this->pages()->create_category_page((int) $cata->id, ['menuname' => 'contato']);
+
+        $this->setUser($this->user_holding_at('local/page:managecategorypages', $ctxa));
+        $tampered = ['contextid' => (int) $ctxb->id, 'id' => 0];
+
+        // B's slug is free in A, so a form for A says nothing about it, B's context posted or not.
+        $this->assertArrayNotHasKey('menuname', $this->errors(['menuname' => 'secret'] + $tampered, $ctxa));
+
+        // Control: A's own slug is refused in A, with B's context and id posted beside it.
+        $errors = $this->errors(['menuname' => 'contato'] + $tampered, $ctxa);
+        $this->assertArrayHasKey('menuname', $errors);
+        $this->assertSame(get_string('menuname_taken', 'local_page'), $errors['menuname']);
+
+        // The id of the page holding the slug, posted on a new page's form, does not exempt it.
+        $this->assertArrayHasKey(
+            'menuname',
+            $this->errors(['menuname' => 'contato', 'contextid' => (int) $ctxa->id, 'id' => (int) $ina->id], $ctxa)
         );
     }
 

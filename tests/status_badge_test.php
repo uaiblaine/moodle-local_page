@@ -124,7 +124,8 @@ final class status_badge_test extends \advanced_testcase {
      * A page the viewer may not read is named in the body like a page that is not there.
      *
      * The page type becomes the body's id (core_renderer::body_id()), so a draft's id there would tell
-     * an anonymous client which ids and slugs exist. The control is the same page once published.
+     * a logged-in reader which ids and slugs exist (a visitor is sent to the login page before anything renders).
+     * The control is the same page once published.
      *
      * @return void
      */
@@ -134,7 +135,7 @@ final class status_badge_test extends \advanced_testcase {
         $this->resetAfterTest();
         $page = $this->pages()->create_page(['status' => 'draft']);
         $missing = (int) $page->id + 1000;
-        $this->setUser(null);
+        $this->setUser($this->getDataGenerator()->create_user());
 
         $this->assertSame('page-local-page-id-0', $this->render($missing)->bodyid, 'Precondition: a missing page.');
         $withheld = $this->render((int) $page->id);

@@ -103,10 +103,11 @@ final class pages_list_test extends \advanced_testcase {
 
         $card = $this->only_live_card($exported);
 
-        // The delete link names the context it was authorised in; without it the action is refused.
-        $this->assertSame((string) $context->id, $card->deleteurl->get_param('contextid'));
-        $this->assertSame((string) $page->id, $card->deleteurl->get_param('pagedel'));
-        $this->assertSame(sesskey(), $card->deleteurl->get_param('sesskey'));
+        // The delete form names the context it was authorised in; without it the action is refused.
+        // Everything travels in the posted body, so the address carries nothing.
+        $this->assertSame((int) $context->id, $card->deletecontextid);
+        $this->assertSame([], $card->deleteurl->params());
+        $this->assertSame(sesskey(), $card->sesskey);
 
         // The category address from links::page(), never the site-wide wwwroot/<slug>.
         $this->assertSame('handbook', $card->menuname);
@@ -198,6 +199,60 @@ final class pages_list_test extends \advanced_testcase {
     }
 
     /**
+     * The card deletes through a posted form whose body carries the session key, and no address on
+     * the card carries it: a link with the key in its query string deletes for whoever follows it,
+     * and leaks the key to every log and referrer it passes through.
+     *
+     * @return void
+     */
+    public function test_the_card_posts_its_deletion_and_no_link_carries_the_session_key(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $category = $this->getDataGenerator()->create_category();
+        $context = \core\context\coursecat::instance($category->id);
+        $html = $this->renderer()->render_page_card(new page_card(7, 'Page', 'live', 0, 0, 'contact', $context));
+
+        $this->assertSame(1, preg_match('~<form\b([^>]*)>(.*?)</form>~s', $html, $form), 'one delete form');
+        $this->assertMatchesRegularExpression('~\bmethod="post"~', $form[1]);
+        $this->assertStringContainsString('action="' . (new \moodle_url('/local/page/pages.php'))->out() . '"', $form[1]);
+        $this->assertStringContainsString('name="sesskey" value="' . sesskey() . '"', $form[2]);
+        $this->assertStringContainsString('name="pagedel" value="7"', $form[2]);
+        $this->assertStringContainsString('name="contextid" value="' . $context->id . '"', $form[2]);
+
+        // No address anywhere on the card carries the key or the deletion.
+        preg_match_all('~\b(?:href|action)="([^"]*)"~', $html, $addresses);
+        $this->assertNotEmpty($addresses[1]);
+        foreach ($addresses[1] as $address) {
+            $this->assertStringNotContainsString('sesskey', $address);
+            $this->assertStringNotContainsString('pagedel', $address);
+        }
+
+        // A site-wide card's form names no context: pages.php then answers for the system context.
+        $html = $this->renderer()->render_page_card(new page_card(8, 'Page', 'live', 0, 0, 'about'));
+        $this->assertStringContainsString('name="pagedel" value="8"', $html);
+        $this->assertStringNotContainsString('name="contextid"', $html);
+    }
+
+    /**
+     * A link the card opens in a new tab gives that tab no handle on the listing.
+     *
+     * @return void
+     */
+    public function test_a_link_opened_in_a_new_tab_carries_noopener(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $html = $this->renderer()->render_page_card(new page_card(7, 'Page', 'live', 0, 0, 'contact'));
+        preg_match_all('~<a\b[^>]*\btarget="_blank"[^>]*>~', $html, $links);
+
+        $this->assertNotEmpty($links[0], 'Precondition: the card opens a link in a new tab.');
+        foreach ($links[0] as $link) {
+            $this->assertStringContainsString('rel="noopener noreferrer"', $link);
+        }
+    }
+
+    /**
      * The card's two icon-only links, view and delete, each carry an accessible name.
      *
      * Only an icon is drawn inside them, so without the attribute a screen reader announces a bare
@@ -265,8 +320,8 @@ final class pages_list_test extends \advanced_testcase {
 
         $card = $this->only_live_card($exported);
 
-        $this->assertNull($card->deleteurl->get_param('contextid'));
-        $this->assertSame((string) $page->id, $card->deleteurl->get_param('pagedel'));
+        $this->assertSame(0, $card->deletecontextid);
+        $this->assertSame([], $card->deleteurl->params());
         $this->assertSame('about-us', $card->menuname);
         $this->assertSame($CFG->wwwroot . '/about-us', $card->friendlyurl);
     }
@@ -284,7 +339,7 @@ final class pages_list_test extends \advanced_testcase {
 
         $card = (new page_card(7, 'Page', 'live', 0, 0, 'contact'))->export_for_template($this->renderer());
 
-        $this->assertNull($card->deleteurl->get_param('contextid'));
+        $this->assertSame(0, $card->deletecontextid);
         $this->assertSame($CFG->wwwroot . '/contact', $card->friendlyurl);
     }
 }

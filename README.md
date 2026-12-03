@@ -17,7 +17,15 @@ This module allows users to create and manage custom pages within Moodle. It pro
 4. Save the page to make it available to users.
 
 ## Configuration
-- **Access Level**: Specify the capabilities required to view the page. Use commas to separate multiple capabilities.
+- **Access Level**: Specify the capabilities required to view the page, separated by commas. A
+  reader needs any one of the capabilities named plainly and none of those written with `!` in front;
+  the order does not matter, and site administrators always pass. `moodle/course:create,
+  !moodle/category:manage` shows the page to course creators who do not manage categories.
+- **Reader placeholders** (site-wide pages only): `{firstname}`, `{lastname}`, `{fullname}`, `{email}`,
+  `{username}`, `{idnumber}`, `{city}` and `{country}` in a site-wide page's content are replaced with
+  the reader's own values. A category page leaves them as written: its author's HTML is cleaned rather
+  than trusted, and a placeholder inside an image address would send every reader's details to
+  whoever wrote it.
 - **Additional HTML**: Optionally add custom HTML to the `<head>` section of the page for additional styling or scripts.
 - **Recycle bin retention** (`local_page/binexpiry`, default 7 days): how long a deleted page stays in
   the recycle bin before the scheduled task *Delete custom pages whose time in the recycle bin is
@@ -94,7 +102,9 @@ answered by the web server rewrite rules below for site pages only. Its addresse
   the routed address. A category page gets its code the first time it is saved while the router is
   configured, keeps it on every later save, and shows it on its card on the pages screen as
   **Short address to share**; deleting the page deletes its code. The code names the page, not an
-  address, so it keeps working whatever address the page is served at.
+  address, so it keeps working whatever address the page is served at. A reader who may not read the
+  page (a draft, a page for logged-in users, a hidden category) is sent to its `?id=` address instead,
+  which names neither the category nor the slug and answers a visitor with the login page.
 - **The script's address** `/local/page/index.php?category=<category id>&page=<slug>`, or
   `&id=<page id>`. It answers on every site. Where the router is configured, the slug form answers
   with a `303 See Other` to the routed address before anything is looked up — every category and every
@@ -163,19 +173,23 @@ head.
 **600 KB**, ideally **1200 × 630** pixels, the size preview cards are drawn at. 600 KB is what
 WhatsApp was measured to accept; a larger image is dropped from the card without an error. SVG is
 refused, because the image is served to anybody — and so is any file whose content is not the picture
-its name says, such as an SVG renamed to `.png`: the editor reports it when the page is saved. It is served to anybody on purpose: the app fetching
-it carries no Moodle session, so it is gated only on the page being published — never on who is
-asking — and a draft, archived or expired page has no image, whoever asks. Its address carries the
+its name says, such as an SVG renamed to `.png`: the editor reports it when the page is saved. It is
+served to whoever may read the page, under the same rules as the page itself: the app fetching it
+carries no Moodle session, so a page visitors can read keeps its preview, while the image of a page
+for logged-in users only, of a page with an access level or of a page in a category that is not
+public is refused to it — such a page never hands a visitor its `og:image` tag anyway. A draft,
+archived or expired page has no image, whoever asks. Its address carries the
 file's content hash (`…/ogimage/<page id>/<hash>/<file name>`): messaging apps keep a preview for as
 long as they like, keyed by the image address, so replacing the picture changes the address and the
 new one is fetched. The old address keeps working and serves the new picture.
 
-**Search engines.** A page whose author filled in *Meta Robots* carries that directive. Otherwise a
-**category page** is marked `noindex` unless the site is open to search engines
+**Search engines.** A **category page** is marked `noindex` unless the site is open to search engines
 (`$CFG->opentowebcrawlers`, *Site administration > Security > Site security settings > Open to
 search engines*): a category page exists so that a shared link unfurls, not so that a search engine
-lists it, and that is the site's decision, not each author's. A site-wide page without a directive
-carries none, as before.
+lists it, and that is the site's decision, not each author's. On such a site an author's *Meta
+Robots* keeps its other directives (`follow`, `noarchive`, ...) but `index` becomes `noindex`. On a
+site open to search engines, and on every site-wide page, the author's directive is used as written;
+a site-wide page without one carries none, as before.
 
 ### Listing a category's pages from another plugin
 
@@ -230,14 +244,20 @@ Run every `php` command from the Moodle directory that holds `config.php`, as th
   `moodle/site:trustcontent` in that category keeps its markup, scripts and iframes included. Site-wide
   pages are not affected either way, and `$CFG->forceclean` overrides both.
 - **`$CFG->opentowebcrawlers`** (*Open to search engines*, same settings page) decides the robots
-  directive of a category page whose author left *Meta Robots* empty. Off: `noindex`. On: none.
+  directive of a category page. Off: `noindex`, whatever the author wrote. On: the author's
+  *Meta Robots*, or none.
+- **Embedded files of a category page always download.** A file an author attaches to a category page
+  is sent as a download, never opened in the browser: an HTML or XML file opened from the site's own
+  address would run its scripts as the reader. Images, audio and video placed in the page still play
+  in it; a PDF linked from it downloads instead of opening in a tab. Site-wide pages keep upstream's
+  behaviour.
 
 ### Roles: who writes and who publishes
 
 | Capability | Context | What it grants | Default holders |
 |---|---|---|---|
-| `local/page:addpages` | system | The site-wide pages and their screen, as upstream. Unchanged. | manager, course creator |
-| `local/page:managecategorypages` | course category | List, create, edit and delete the pages of that category, reached from the category's own menu. | manager |
+| `local/page:addpages` | system | The site-wide pages, their screen and their recycle bin, as upstream. `RISK_XSS` and `RISK_DATALOSS`. Upstream also gave it to the course creator; this fork does not (see *Upgrade notes*). | manager |
+| `local/page:managecategorypages` | course category | List, create, edit and delete the pages of that category, reached from the category's own menu, and empty its recycle bin. `RISK_SPAM` and `RISK_DATALOSS`. | manager |
 | `local/page:publishcategorypages` | course category | Save a category page that visitors who are not logged in can read. Without it a page is stored for logged-in users only, whatever the form says. | manager |
 
 **Assign them at the category, never at system.** A capability applies to the context where its role
@@ -265,8 +285,13 @@ decisions separate:
    **Check permissions** confirms what a given person holds in that category.
 
 Keep `moodle/site:trustcontent` away from category authors unless their raw HTML is meant to reach
-visitors unfiltered. `local/page:addpages` stays with administrators and course creators: it governs
-the site-wide pages, which keep upstream's trusted rendering and their `<head>` field.
+visitors unfiltered. `local/page:addpages` stays with administrators and managers: it governs the
+site-wide pages, which keep upstream's trusted rendering and their `<head>` field, so whoever holds it
+can put any script in front of every visitor.
+
+**Restoring from the recycle bin follows the same rule as saving.** A category page restored by
+somebody without `local/page:publishcategorypages` comes back for logged-in users only, even if it
+was open to visitors when it was deleted.
 
 ### Upgrade notes
 
@@ -276,10 +301,20 @@ the site-wide pages, which keep upstream's trusted rendering and their `<head>` 
   step that normalises friendly URLs below the step that adds the column it reads, so an upgrade from
   any release before 2026092201 died half applied. A fresh install never walks those steps, which is
   why no test caught it. Deploy the tip of the series, never one of its intermediate branches.
+- **The course creator loses `local/page:addpages` (1.0.10+uai.21, step 2026120200).** Upstream
+  granted it to the course creator archetype, which lets that role put scripts on every visitor's
+  page. The step removes the course creator's allow at the system context; a grant you made at
+  another context, or to another role, is left as it is. Give it back by hand if your course creators
+  are meant to write site pages.
+- **An access level means any one positive entry and none of the negated ones (1.0.10+uai.21).**
+  Before, the entries were read as one OR list, so `capA, !capB` let in everybody who lacks `capB`,
+  visitors included. A page with that shape is now narrower; check stored access levels on the
+  staging copy.
 - **Upstream's pages keep working.** A site-wide page keeps its addresses, its rules and its body,
   apart from the security fixes: an Open Graph image is served only for a live page inside its
-  publish window, a saved access level must name real capabilities and not only negations, and
-  friendly URLs are unique. What does change is its head: the Open Graph tags are rebuilt for every
+  publish window and only to whoever may read the page, a saved access level must name real
+  capabilities and not only negations, a visitor asking for a page by id who may not read it is sent
+  to the login page whatever the reason, and friendly URLs are unique. What does change is its head: the Open Graph tags are rebuilt for every
   page (see *Sharing a page*), and the plugin no longer appends them to the site's
   `$CFG->additionalhtmlhead`.
 - **That uniqueness rewrites stored friendly URLs**, in step 2026092202 and again in step 2026092210,
@@ -434,7 +469,7 @@ done
 | The three refusals (private category, missing category, missing slug) | three identical lines | The site answers them differently, so an anonymous client can tell which categories and pages exist. |
 | The private category, again | `302 $SITE/login/index.php` | A `200` means that category is public. A visitor's refusal on the routed address is always a `302`. |
 | The script's address | `303 $SITE/local_page/category/$CAT/$SLUG` | A `200`: `$CFG->routerconfigured` is off and the script serves the page itself. The script's redirects are always `303`. |
-| `/p/$CODE` | `302 $SITE/local_page/category/$CAT/$SLUG` | A `404`: the code is wrong, or its page was deleted, which deletes its codes. |
+| `/p/$CODE` | `302 $SITE/local_page/category/$CAT/$SLUG` | A `404`: the code is wrong, or its page was deleted, which deletes its codes. A `302` to `…/local/page/index.php?id=…`: the page is not readable by a visitor (see the first row). |
 | The draft's image | `404` | A `200` means a draft's picture is public, so this fork's image gate is not the code running. A development site with developer debugging answers `500` (its error page), which is also a refusal; without it, Moodle's error page sends `404` (`core_renderer::fatal_error()`). |
 | `index.php`, `local/page/index.php`, `r.php` | anything but `<?php` (measured: `<!DOC` or `<!doc`) | `<?php` is the source of Moodle served as text: a regex location captures `.php` before the PHP handler does. Fix the location order at once ([runbook](docs/nginx-runbook.md), steps 2 and 3). |
 

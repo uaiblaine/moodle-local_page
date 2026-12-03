@@ -274,4 +274,219 @@ final class scope_test extends \advanced_testcase {
         sort($ptbr);
         $this->assertSame($en, $ptbr, 'lang/en and lang/pt_br are out of lockstep');
     }
+
+    /**
+     * A fresh user holding exactly the given capabilities, at one context and nowhere else.
+     *
+     * @param array $capabilities Capability names
+     * @param \core\context $context Context to grant and assign the role at
+     * @return \stdClass The user record
+     */
+    private function user_holding_at(array $capabilities, \core\context $context): \stdClass {
+        $user = $this->getDataGenerator()->create_user();
+        $roleid = $this->getDataGenerator()->create_role();
+        $this->getDataGenerator()->create_role_capability(
+            $roleid,
+            array_fill_keys($capabilities, 'allow'),
+            $context
+        );
+        role_assign($roleid, $user->id, $context->id);
+        accesslib_clear_all_caches_for_unit_testing();
+
+        return $user;
+    }
+
+    /**
+     * What a refusal looks like to the person refused: its class, code, message and link.
+     *
+     * Two refusals that differ in any of these tell the requester something about the id they asked
+     * for, which is the whole defect.
+     *
+     * @param callable $call The call expected to refuse
+     * @return array Class, error code, message and link of the exception
+     */
+    private function refusal_of(callable $call): array {
+        try {
+            $call();
+        } catch (\moodle_exception $exception) {
+            return [
+                get_class($exception),
+                $exception->errorcode,
+                $exception->getMessage(),
+                (string) $exception->link,
+            ];
+        }
+        $this->fail('The call was not refused');
+    }
+
+    /**
+     * The listing and the bin give one answer to a missing context, a context of another level and a
+     * category the user may not manage, and the category's own manager gets the context back.
+     *
+     * A course context below the manager's category is the wrong-level fixture on purpose: the
+     * capability is inherited there, so only the level check can refuse it. The other category is
+     * hidden, the case where the old answer printed a name its visitor may not see.
+     *
+     * @return void
+     */
+    public function test_require_manageable_gives_one_answer_to_every_refusal(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $own = $this->getDataGenerator()->create_category();
+        $owncontext = \core\context\coursecat::instance($own->id);
+        $hidden = $this->getDataGenerator()->create_category(['visible' => 0]);
+        $hiddencontext = \core\context\coursecat::instance($hidden->id);
+        $course = $this->getDataGenerator()->create_course(['category' => $own->id]);
+        $coursecontext = \core\context\course::instance($course->id);
+        $missing = (int) $DB->get_field_sql('SELECT MAX(id) FROM {context}') + 1000;
+
+        $this->setUser($this->user_holding_at(['local/page:managecategorypages'], $owncontext));
+
+        // Precondition: the convenient fact holds at the course, so the level check is what refuses it.
+        $this->assertTrue(has_capability('local/page:managecategorypages', $coursecontext));
+
+        $refusals = [
+            'a context id that names nothing' => $this->refusal_of(fn() => scope::require_manageable($missing)),
+            'a course context' => $this->refusal_of(fn() => scope::require_manageable((int) $coursecontext->id)),
+            'a category the user may not manage' => $this->refusal_of(
+                fn() => scope::require_manageable((int) $hiddencontext->id)
+            ),
+        ];
+        foreach ($refusals as $why => $refusal) {
+            $this->assertSame(\core\exception\required_capability_exception::class, $refusal[0], $why);
+            $this->assertSame('nopermissions', $refusal[1], $why);
+            $this->assertSame($refusals['a context id that names nothing'], $refusal, $why);
+            $this->assertStringNotContainsString((string) $hidden->name, $refusal[2], $why);
+        }
+
+        // Control: the category the user manages comes back as its own context.
+        $this->assertSame((int) $owncontext->id, (int) scope::require_manageable((int) $owncontext->id)->id);
+    }
+
+    /**
+     * The administrator, who holds every capability, is still refused a context of another level and
+     * a missing one, with the same answer.
+     *
+     * @return void
+     */
+    public function test_require_manageable_refuses_the_wrong_level_whatever_the_user_holds(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $category = $this->getDataGenerator()->create_category();
+        $categorycontext = \core\context\coursecat::instance($category->id);
+        $usercontext = \core\context\user::instance((int) get_admin()->id);
+        $missing = (int) $DB->get_field_sql('SELECT MAX(id) FROM {context}') + 1000;
+
+        $this->assertSame(
+            $this->refusal_of(fn() => scope::require_manageable($missing)),
+            $this->refusal_of(fn() => scope::require_manageable((int) $usercontext->id))
+        );
+
+        // Control: a category passes for the same user.
+        $this->assertSame((int) $categorycontext->id, (int) scope::require_manageable((int) $categorycontext->id)->id);
+    }
+
+    /**
+     * The site-wide screens ask local/page:addpages at the system context, named by 0 or by its id.
+     *
+     * Refusing them names that capability: the system context exists on every site, so its answer
+     * tells nobody anything.
+     *
+     * @return void
+     */
+    public function test_require_manageable_asks_addpages_of_the_system_context(): void {
+        $this->resetAfterTest();
+
+        $system = \core\context\system::instance();
+        $category = $this->getDataGenerator()->create_category();
+
+        // A category manager holds nothing at the system context.
+        $categorycontext = \core\context\coursecat::instance($category->id);
+        $this->setUser($this->user_holding_at(['local/page:managecategorypages'], $categorycontext));
+        foreach ([0, (int) $system->id] as $contextid) {
+            $refusal = $this->refusal_of(fn() => scope::require_manageable($contextid));
+            $this->assertSame(\core\exception\required_capability_exception::class, $refusal[0]);
+            $this->assertStringContainsString(get_capability_string('local/page:addpages'), $refusal[2]);
+        }
+
+        // Control: a holder of local/page:addpages gets the system context back, by 0 and by id.
+        $this->setUser($this->user_holding_at(['local/page:addpages'], $system));
+        $this->assertSame((int) $system->id, (int) scope::require_manageable(0)->id);
+        $this->assertSame((int) $system->id, (int) scope::require_manageable((int) $system->id)->id);
+    }
+
+    /**
+     * The editor's ?category= form answers a missing category and one the user may not manage as the
+     * listing does, and gives the manager the category's context.
+     *
+     * @return void
+     */
+    public function test_require_manageable_category_answers_as_the_listing_does(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $own = $this->getDataGenerator()->create_category();
+        $owncontext = \core\context\coursecat::instance($own->id);
+        $other = $this->getDataGenerator()->create_category(['visible' => 0]);
+        $missing = (int) $DB->get_field_sql('SELECT MAX(id) FROM {course_categories}') + 1000;
+        $missingcontext = (int) $DB->get_field_sql('SELECT MAX(id) FROM {context}') + 1000;
+
+        $this->setUser($this->user_holding_at(['local/page:managecategorypages'], $owncontext));
+
+        $listing = $this->refusal_of(fn() => scope::require_manageable($missingcontext));
+        $this->assertSame($listing, $this->refusal_of(fn() => scope::require_manageable_category($missing)));
+        $this->assertSame($listing, $this->refusal_of(fn() => scope::require_manageable_category((int) $other->id)));
+
+        // Control: the category the user manages.
+        $this->assertSame((int) $owncontext->id, (int) scope::require_manageable_category((int) $own->id)->id);
+    }
+
+    /**
+     * The editor's ?id= form gives one answer to a missing row, a deleted one, a row whose context is
+     * gone and a row the user may not edit, and gives the editor the live row.
+     *
+     * @return void
+     */
+    public function test_require_editable_gives_one_answer_to_every_refusal(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $own = $this->getDataGenerator()->create_category();
+        $owncontext = \core\context\coursecat::instance($own->id);
+        $other = $this->getDataGenerator()->create_category(['visible' => 0]);
+        $mine = $this->pages()->create_category_page((int) $own->id);
+        $deleted = $this->pages()->create_category_page((int) $own->id, ['deleted' => 1]);
+        $theirs = $this->pages()->create_category_page((int) $other->id);
+        $sitepage = $this->pages()->create_page();
+        $orphan = $this->pages()->create_category_page((int) $own->id);
+        $DB->set_field('local_page', 'contextid', (int) $DB->get_field_sql('SELECT MAX(id) FROM {context}') + 1000, [
+            'id' => $orphan->id,
+        ]);
+        $missing = (int) $DB->get_field_sql('SELECT MAX(id) FROM {local_page}') + 1000;
+
+        $this->setUser($this->user_holding_at(['local/page:managecategorypages'], $owncontext));
+
+        $refusals = [
+            'a missing row' => $this->refusal_of(fn() => scope::require_editable($missing)),
+            'a deleted row' => $this->refusal_of(fn() => scope::require_editable((int) $deleted->id)),
+            'a row whose context is gone' => $this->refusal_of(fn() => scope::require_editable((int) $orphan->id)),
+            'a row of another category' => $this->refusal_of(fn() => scope::require_editable((int) $theirs->id)),
+            'a site-wide row' => $this->refusal_of(fn() => scope::require_editable((int) $sitepage->id)),
+        ];
+        foreach ($refusals as $why => $refusal) {
+            $this->assertSame(\core\exception\moodle_exception::class, $refusal[0], $why);
+            $this->assertSame('pagenotfound', $refusal[1], $why);
+            $this->assertSame($refusals['a missing row'], $refusal, $why);
+        }
+
+        // Control: the user's own category's live page comes back as its row.
+        $this->assertSame((int) $mine->id, (int) scope::require_editable((int) $mine->id)->id);
+    }
 }

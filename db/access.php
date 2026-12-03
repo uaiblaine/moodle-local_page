@@ -26,15 +26,17 @@
 defined('MOODLE_INTERNAL') || die;
 
 // Local page:addpages is RISK_XSS: pages may include trusted editor HTML, raw Content HTML, and optional
-// <head> HTML. Archetypes grant CAP_ALLOW to manager and coursecreator at system context—equivalent to a
-// site-wide content injection role for this plugin.
+// <head> HTML. It is RISK_DATALOSS too, because it empties and purges the site's recycle bin, and a write:
+// authoring is a write. Only the manager archetype gets it; the course creator does not, because nothing
+// else gives that role site-wide unclean HTML in front of every visitor (upgrade step 2026120200 removes
+// the allow older installs gave it).
 
 $capabilities = [
     'local/page:addpages' => [
 
-        'riskbitmask' => RISK_XSS,
+        'riskbitmask' => RISK_XSS | RISK_DATALOSS,
 
-        'captype' => 'read',
+        'captype' => 'write',
         'contextlevel' => CONTEXT_SYSTEM,
         'archetypes' => [
             'frontpage' => CAP_PREVENT,
@@ -43,7 +45,6 @@ $capabilities = [
             'student' => CAP_PREVENT,
             'teacher' => CAP_PREVENT,
             'editingteacher' => CAP_PREVENT,
-            'coursecreator' => CAP_ALLOW,
             'manager' => CAP_ALLOW,
         ],
     ],
@@ -52,16 +53,16 @@ $capabilities = [
      * Author the pages that belong to one course category. Its own capability rather than
      * addpages checked at a lower context: a site delegating "write the pages of this
      * programme" is not handing over the site-wide pages, and the two are held by different
-     * people. RISK_SPAM because the page carries author-written text; captype write because
-     * authoring is a write, which also means a guest or an anonymous visitor can never hold it
-     * (see has_capability()).
+     * people. RISK_SPAM because the page carries author-written text, RISK_DATALOSS because it
+     * empties and purges the category's recycle bin; captype write because authoring is a write,
+     * which also means a guest or an anonymous visitor can never hold it (see has_capability()).
      *
      * Deliberately without clonepermissionsfrom: no upgrade may back-fill a category authoring
      * right from moodle/category:manage or from local/page:addpages. A site that wants both
      * grants both.
      */
     'local/page:managecategorypages' => [
-        'riskbitmask' => RISK_SPAM,
+        'riskbitmask' => RISK_SPAM | RISK_DATALOSS,
         'captype' => 'write',
         'contextlevel' => CONTEXT_COURSECAT,
         'archetypes' => [

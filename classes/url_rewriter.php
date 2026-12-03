@@ -44,8 +44,9 @@ class url_rewriter implements \core\output\url_rewriter {
             return $url;
         }
 
-        $path = $url->get_path(false);
-        if (!str_ends_with($path, '/local/page/index.php')) {
+        // This site's own viewer only: a path suffix would also rewrite another host's viewer, or a
+        // path below this site, into this site's friendly address.
+        if ($url->out_omit_querystring() !== $CFG->wwwroot . '/local/page/index.php') {
             return $url;
         }
 
