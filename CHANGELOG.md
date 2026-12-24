@@ -2,6 +2,36 @@
 
 ## [Unreleased]
 
+The fixes of the second audit (LP-1 to LP-12), as 1.0.10+uai.24. The version bump registers an event
+observer; no table changes and no upgrade step.
+
+### Fixed
+- **A category deletion Moodle stops half way no longer costs the category its pages (LP-3).** The
+  pages went to the recycle bin and lost their short codes before Moodle had deleted anything, so a
+  course that could not be deleted left the category in place with every page offline. They are now
+  deleted when Moodle reports the category deleted.
+- **A page saved or restored while its category is being deleted follows the category (LP-4).** It
+  stayed live in a context that no longer exists and its `?id=` address answered with an error. It is
+  now deleted, or carried to the new parent, with the others; one that still slips through answers as a
+  missing page and is deleted by the recycle bin's task.
+- **A save the database refuses leaves the live page's files alone (LP-1).** The files were replaced
+  before the row was written. The form also refuses a title, a friendly URL or an access level list
+  longer than its column.
+- **A page restored during a permanent deletion stays restored (LP-2).** Emptying the bin, deleting a
+  page permanently and the retention task take the lock a restore takes and read the page again.
+- **Moving a deleted category's pages works from the pages as they are under the lock (LP-5)**, so one
+  renamed or created meanwhile is carried with its present friendly URL. A save writes its files before
+  it releases that lock.
+- **A file only a site page's head HTML names is no longer deleted by the next save (LP-7).**
+- **The delete dialog of an archived page can be clicked (LP-6).** The card was faded, which kept the
+  dialog under the backdrop; archived cards keep their dashed border and badge.
+- A busy save lock has its own message instead of blaming the friendly URL (LP-8).
+- A friendly URL typed with capital letters finds its page on PostgreSQL too (LP-10).
+- The list of a category's pages no longer reads each page's HTML (LP-9).
+- The Edit, View and Remove controls of a card name their page to a screen reader (LP-11).
+- The editor of a page not saved yet has no Preview button, which could only answer "no permission"
+  (LP-12).
+
 ### Changed
 - The editor no longer fills a `contextid` value into its defaults: the hidden field it fed was
   removed in 1.0.10+uai.22, and nothing read the value since. No change in what the form shows or

@@ -257,4 +257,27 @@ final class files_test extends \advanced_testcase {
 
         $this->assertFalse($this->holds_files($system->id, 'pagecontent', 0));
     }
+
+    /**
+     * The head field keeps a file by the page's own address, and by no form that never loads there.
+     *
+     * @return void
+     */
+    public function test_prune_draft_reads_the_head_field_for_the_page_address_only(): void {
+        global $CFG;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $draftitemid = $this->draft(['custom.css', 'print it.css', 'placeholder.css', 'other.css', 'unused.css']);
+        $pageid = 42;
+        $base = $CFG->wwwroot . '/pluginfile.php/1/local_page/pagecontent/';
+        $meta = '<link rel="stylesheet" href="' . $base . $pageid . '/custom.css">'
+            . '<link rel="stylesheet" href="' . $base . $pageid . '/print%20it.css">'
+            . '<link rel="stylesheet" href="@@PLUGINFILE@@/placeholder.css">'
+            . '<link rel="stylesheet" href="' . $base . '7/other.css">';
+
+        $this->assertSame(3, files::prune_draft($draftitemid, '<p>Body</p>', '', $pageid, $meta));
+        $this->assertSame(['custom.css', 'print it.css'], $this->draft_paths($draftitemid));
+    }
 }

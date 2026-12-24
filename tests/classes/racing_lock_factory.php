@@ -42,6 +42,9 @@ final class racing_lock_factory implements \core\lock\lock_factory {
     /** @var \Closure|null What the other save writes before this process gets its answer. */
     private static ?\Closure $winner = null;
 
+    /** @var \Closure|null What another process does the moment the lock is given back. */
+    private static ?\Closure $follower = null;
+
     /** @var bool Whether the lock is granted once the other save has run. */
     private static bool $grant = true;
 
@@ -58,11 +61,13 @@ final class racing_lock_factory implements \core\lock\lock_factory {
      *
      * @param \Closure|null $winner The other save's write, or null for none
      * @param bool $grant Whether the lock is granted afterwards
+     * @param \Closure|null $follower What a process waiting for the lock does once it is released, or null
      * @return void
      */
-    public static function reset(?\Closure $winner = null, bool $grant = true): void {
+    public static function reset(?\Closure $winner = null, bool $grant = true, ?\Closure $follower = null): void {
         self::$winner = $winner;
         self::$grant = $grant;
+        self::$follower = $follower;
     }
 
     /**
@@ -115,12 +120,18 @@ final class racing_lock_factory implements \core\lock\lock_factory {
     }
 
     /**
-     * Nothing is held, so there is nothing to give back.
+     * Nothing is held, so there is nothing to give back; the process waiting for the menuname lock runs once.
      *
      * @param \core\lock\lock $lock The lock
      * @return bool
      */
     public function release_lock(\core\lock\lock $lock) {
+        $follower = self::$follower;
+        self::$follower = null;
+        if ($follower !== null) {
+            $follower();
+        }
+
         return true;
     }
 }

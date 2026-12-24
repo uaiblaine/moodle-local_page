@@ -1,0 +1,2 @@
+# files_after_row: the earlier draft: under the lock, but before the row, so a row the database refuses has already lost its files.
+s{(                \$result = \$page->update\(\$recordpage\);\n)}{                if (!\$newpage) \{\n                    file_save_draft_area_files(\$draftitemid, \$writecontext->id, 'local_page', 'pagecontent', \$itemid, ['subdirs' => true]);\n                \}\n$1};

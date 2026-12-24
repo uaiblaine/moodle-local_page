@@ -858,4 +858,70 @@ final class request_test extends \advanced_testcase {
         $byid = request::legacy((int) $categorypage->id, '', public_predicate::class);
         $this->assertSame(links::legacy_category($categoryid, 'handbook')->out(false), $byid->canonical->out(false));
     }
+
+    /**
+     * A page whose context is gone answers as a page that does not exist, at both id addresses.
+     *
+     * A visitor meets the login refusal, a user the placeholder in the system context. The page beside
+     * it, stored in a context that exists, is the control.
+     *
+     * @return void
+     */
+    public function test_a_page_whose_context_is_gone_answers_as_a_missing_one(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->set_router(false);
+        $category = (int) $this->getDataGenerator()->create_category()->id;
+        $gone = (int) $this->pages()->create_category_page($category, ['menuname' => 'gone'])->id;
+        $kept = (int) $this->pages()->create_category_page($category, ['menuname' => 'kept'])->id;
+        $DB->set_field('local_page', 'contextid', 999999999, ['id' => $gone]);
+
+        $this->become_visitor();
+        $this->fresh_page();
+        $this->assert_refused(request::legacy($gone, ''), links::legacy($gone)->out(false), 'visitor');
+
+        $this->setUser($this->getDataGenerator()->create_user());
+        $answers = [
+            'by id' => fn(int $pageid): request => request::legacy($pageid, ''),
+            'by category and id' => fn(int $pageid): request => request::category($category, $pageid, ''),
+        ];
+        foreach ($answers as $label => $ask) {
+            $this->fresh_page();
+            $answer = $ask($gone);
+            $this->assertNull($answer->redirect, $label);
+            $this->assertFalse($answer->canview, $label);
+            $this->assertSame(0, (int) $answer->page->id, "{$label}: the placeholder");
+
+            $this->fresh_page();
+            $this->assertTrue($ask($kept)->canview, "{$label}: control, the page beside it is read");
+        }
+    }
+
+    /**
+     * A friendly URL typed with capital letters names the same page, site-wide and in a category.
+     *
+     * PostgreSQL compares letter case and MariaDB's usual collation does not, so the first is where
+     * this fails without the rule. The unknown slug is the control.
+     *
+     * @return void
+     */
+    public function test_a_friendly_url_is_found_whatever_its_letter_case(): void {
+        $this->resetAfterTest();
+        $this->set_router(false);
+        $category = (int) $this->getDataGenerator()->create_category()->id;
+        $sitepage = (int) $this->pages()->create_page(['menuname' => 'about-us'])->id;
+        $categorypage = (int) $this->pages()->create_category_page($category, ['menuname' => 'about-us'])->id;
+        $this->setUser($this->getDataGenerator()->create_user());
+
+        foreach (['about-us', 'About-Us'] as $slug) {
+            $this->fresh_page();
+            $this->assertSame($sitepage, (int) request::legacy(0, $slug)->page->id, "site: {$slug}");
+            $this->fresh_page();
+            $this->assertSame($categorypage, (int) request::category($category, 0, $slug)->page->id, "category: {$slug}");
+        }
+
+        $this->fresh_page();
+        $this->assertSame(0, (int) request::legacy(0, 'About-Them')->page->id);
+    }
 }

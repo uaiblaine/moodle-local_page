@@ -1,2 +1,2 @@
-# bin_expiry_cutoff: the retention is not subtracted, so every page deleted before now goes.
-s{\['cutoff' => \$now - \$expiry\]}{['cutoff' => \$now]};
+# bin_expiry_cutoff: the retention is ignored: every page in the bin is over its time.
+s{            \$cutoff = \$now - \$expiry;}{            \$cutoff = \$now;};

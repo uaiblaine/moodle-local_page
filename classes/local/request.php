@@ -157,7 +157,7 @@ final class request {
             if ($slug !== '') {
                 $page = custompage::load_by_menuname($slug, false, (int) $context->id);
             } else {
-                $page = custompage::load($pageid);
+                $page = self::load($pageid);
                 // A page of another context is not this address's page, whatever its id.
                 if ((int) $page->contextid !== (int) $context->id) {
                     $page = null;
@@ -229,7 +229,7 @@ final class request {
             $page = custompage::load_by_menuname($menuname);
             $url = links::legacy_menuname($menuname);
         } else {
-            $page = custompage::load($pageid);
+            $page = self::load($pageid);
             $url = links::legacy($pageid);
         }
 
@@ -274,6 +274,23 @@ final class request {
         }
 
         return self::answer($page, $canview, $url, $canonical);
+    }
+
+    /**
+     * The page an id names, or the placeholder of an id that names nothing.
+     *
+     * A live row can outlast its context: one saved while its category was being deleted stays until
+     * bin::purge_expired() removes it. Nobody can read such a page, so it answers as a missing one.
+     *
+     * @param int $pageid Page id from the request
+     * @return custompage
+     */
+    private static function load(int $pageid): custompage {
+        try {
+            return custompage::load($pageid);
+        } catch (\dml_missing_record_exception $exception) {
+            return custompage::load(0);
+        }
     }
 
     /**

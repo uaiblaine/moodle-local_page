@@ -177,22 +177,6 @@ function local_page_extend_navigation_category_settings(
 }
 
 /**
- * Soft-deletes the pages of a category core is deleting with all its content.
- *
- * Core calls this for every plugin declaring it, from core_course_category::delete_full(), before it
- * deletes anything. What it deletes afterwards is why only rows (the pages and their short links)
- * are touched here: the category's children (each through its own delete_full(), which calls this
- * again for that child), its courses and content, the category row and finally the category's
- * CONTEXT, which purges every file stored in it — the pages' files included.
- *
- * @param \stdClass $category The category's record, as core_course_category::get_db_record() returns it
- * @return void
- */
-function local_page_pre_course_category_delete(\stdClass $category): void {
-    \local_page\local\lifecycle::category_deleted((int) $category->id);
-}
-
-/**
  * Carries the pages of a category to the category its content is being moved to.
  *
  * Core calls this for every plugin declaring it, from core_course_category::delete_move(), before it

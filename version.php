@@ -27,7 +27,7 @@ defined('MOODLE_INTERNAL') || die;
 
 $plugin->requires   = 2026042000; // Moodle 5.2.
 $plugin->supported  = [502, 503];
-$plugin->version    = 2026120202;
-$plugin->release    = 'v1.0.10+uai.23';
+$plugin->version    = 2026122400;
+$plugin->release    = 'v1.0.10+uai.24';
 $plugin->maturity   = MATURITY_STABLE;
 $plugin->component  = 'local_page';

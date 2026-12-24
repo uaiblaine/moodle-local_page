@@ -64,7 +64,8 @@ current conventions. Style findings on upstream files are not useful; behaviour 
   escaped with `s()`, in one pass; a visitor or guest gets the site guest account's values. A category page never
   substitutes them.
 - Hooks: `before_standard_head_html_generation` (writes the head tags a page registered); callbacks in `lib.php`
-  for category deletion (pages are handled by `local\lifecycle`) and for the category settings navigation node.
+  for a category deleted with its content moved and for the category settings navigation node; an observer of
+  `course_category_deleted` (both handled by `local\lifecycle`).
 - Stored data: `{local_page}` has no user column and the privacy provider is a `null_provider`; page text is
   author-written content. A category page's short code is deleted with the page.
 

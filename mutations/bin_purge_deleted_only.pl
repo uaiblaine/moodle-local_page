@@ -1,2 +1,2 @@
-# bin_purge_deleted_only: a live page can be deleted permanently without passing through the bin.
-s{            'contextid' => scope::stored_contextid\(\$context\),\n            'deleted' => 1,\n        \]\);\n        if \(!\$exists\)}{            'contextid' => scope::stored_contextid(\$context),\n        ]);\n        if (!\$exists)};
+# bin_purge_deleted_only: the row is read again without its deleted flag, so a live page, or one restored meanwhile, is erased.
+s{\['id' => \$pageid, 'deleted' => 1\], 'id, contextid, timedeleted'}{['id' => \$pageid], 'id, contextid, timedeleted'};

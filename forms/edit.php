@@ -41,6 +41,9 @@ require_once(dirname(__FILE__) . '/../lib.php');
  * @license     http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class pages_edit_product_form extends moodleform {
+    /** @var array Width of each short text column of {local_page} the form fills (db/install.xml). */
+    private const MAXLENGTHS = ['pagename' => 255, 'accesslevel' => 100, 'menuname' => 255];
+
     /**
      * @var $callingpage Holds the ID of the current page being edited.
      */
@@ -353,6 +356,8 @@ class pages_edit_product_form extends moodleform {
      * live page of the same context holds it. See \local_page\local\slug::is_reserved() for why stored
      * rows are never renamed to match.
      *
+     * A title, an access level list or a friendly URL longer than its column is refused.
+     *
      * The Open Graph image is refused unless its content is the image type its name says: the file
      * manager accepts a file by its extension alone, and this image is served inline.
      *
@@ -418,6 +423,13 @@ class pages_edit_product_form extends moodleform {
             $errors['menuname'] = get_string('menuname_reserved', 'local_page');
         } else if ($menuname !== '' && \local_page\local\slug::is_taken($menuname, $pageid, $contextid)) {
             $errors['menuname'] = get_string('menuname_taken', 'local_page');
+        }
+
+        // A value its column cannot hold is refused here, or the database would refuse the whole save.
+        foreach (self::MAXLENGTHS as $field => $maxlength) {
+            if (!isset($errors[$field]) && \core_text::strlen((string) ($data[$field] ?? '')) > $maxlength) {
+                $errors[$field] = get_string('maximumchars', '', $maxlength);
+            }
         }
 
         /*

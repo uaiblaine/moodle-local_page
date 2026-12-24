@@ -130,8 +130,9 @@ classes/local/scope.php     Which context a page lives in, and which capability 
 classes/local/ogimage.php   A page's Open Graph image: which file, its hashed address, its size.
 classes/local/catalogue.php A category's pages the viewer may read, as plain data for another
                             plugin's list (the theme's pages strip): for_viewer().
-classes/local/lifecycle.php What a category's deletion does to its pages; lib.php's two
-                            pre_course_category_* callbacks delegate to it.
+classes/local/lifecycle.php What a category's deletion does to its pages: the event
+                            course_category_deleted (db/events.php) and lib.php's
+                            pre_course_category_delete_move callback delegate to it.
 classes/local/bin.php       The recycle bin: delete, restore, purge, empty, the retention.
 classes/event/              page_deleted, page_restored, page_purged (triggered by bin only).
 classes/task/purge_deleted_pages.php  The bin's retention, daily (db/tasks.php).
@@ -146,7 +147,7 @@ classes/output/             page_card, page_content, pages_list renderables; ope
 templates/                  Their Mustache counterparts; opengraph.mustache is property metas only;
                             status_badge.mustache is the status an editor sees in a page's heading.
 db/                         install.xml, upgrade.php, upgradelib.php (the frozen code the upgrade
-                            steps call), access.php, uninstall.php, hooks.php.
+                            steps call), access.php, uninstall.php, hooks.php, events.php, tasks.php.
 .htaccess            SHIPS in the release zip — it is the friendly-URL feature,
                      not development scaffolding. Never export-ignore it.
 docs/nginx-runbook.md  The optional production NGINX steps (router fallback, root slugs,
@@ -226,14 +227,22 @@ docs/nginx-runbook.md  The optional production NGINX steps (router fallback, roo
   the row with `contextid` = that context and the `deleted` value its action needs, so an id typed
   into a URL can never reach another context's page or the wrong side of the bin. A restore takes
   the slug back under the save path's `menuname` lock (`slug::restored_name()`, then
-  `unique_in_context()`). A permanent deletion runs in one transaction: H5P deployments, both file
+  `unique_in_context()`). A permanent deletion takes that lock too, page by page, and reads the row
+  again under it, so a page restored after the list was read stays; a busy lock stops the loop and
+  leaves the rest in the bin. It then runs in one transaction: H5P deployments, both file
   areas, short codes, the row. `purge_expired()` deletes a deleted row whose context is gone
   whatever the retention: core deleted its files with the category, so nothing could restore it.
   The setting is read through `bin::expiry()`, which answers 7 days while it was never saved.
+- **`save_page()` writes the row first, then the files, and both inside the lock.** A row the database
+  refuses must not have cost the live page its files, and files written after the release could land
+  in a context `lifecycle::category_moved()` has just emptied. The text is given its placeholders
+  before the row is written (`file_merge_draft_areas()`, `file_rewrite_urls_to_pluginfile()`, what
+  `file_save_draft_area_files()` runs on a text).
 - **A page's areas hold only the files the page uses, and two rules keep them so.**
   `files::prune_draft()` runs in `save_page()` before either draft save: it keeps a draft file named
-  by the editor's text (its draft address) or by contenthtml (`@@PLUGINFILE@@/path` or the page's own
-  `/local_page/pagecontent/<id>/path`), reading both fields as stored and URL-decoded once (an H5P
+  by the editor's text (its draft address), by contenthtml (`@@PLUGINFILE@@/path` or the page's own
+  `/local_page/pagecontent/<id>/path`) or by the head field (that address alone: the viewer rewrites
+  no placeholder there), reading the fields as stored and URL-decoded once (an H5P
   embed names its file inside a query string). Core's `file_remove_editor_orphaned_files()` must not
   replace it: it reads the editor's text only. `files::collect_orphans()` deletes an area whose
   (context, item id) names no row stored in that context, deleted rows included, so the bin keeps its
@@ -284,7 +293,9 @@ docs/nginx-runbook.md  The optional production NGINX steps (router fallback, roo
   purpose: it lists only LIVE pages inside their window even for somebody the address lets preview
   a draft, because the list is what readers see (the theme's owner decided it, 2026-09-27). The
   statement's `deleted = 0` is a narrowing and not a guard - the read rule refuses a deleted row
-  before even the administrator's shortcut, which is why it has no mutation gate. It returns the
+  before even the administrator's shortcut, which is why it has no mutation gate. The statement names
+  its columns, and a column the read rule asks about that is missing there reads as "no restriction":
+  add it to `COLUMNS` with the rule. It returns the
   plain spelling and `links::page()`'s address; a caller must never be handed rendered markup,
   so a change in how this plugin renders a page cannot reach another plugin's HTML.
 - **An access level made only of negations grants the page to everybody who
@@ -443,14 +454,24 @@ docs/nginx-runbook.md  The optional production NGINX steps (router fallback, roo
   file's own ETag in `If-None-Match`, which answers 304 before a byte is written; `lib_test` uses that,
   with the CLI's header warnings swallowed for the duration of the call.
 
+- **A deleted category's pages are deleted by the event, never by a pre-delete callback.**
+  `delete_full()` throws half way when a course cannot be deleted (on 5.3, one with a pending
+  asynchronous backup) and leaves the category in place, so the plugin has no
+  `pre_course_category_delete` callback: it once binned the pages and dropped their short codes for a
+  deletion that never happened. `lifecycle::category_gone()` observes `course_category_deleted`, whose
+  context id is all that is left of the context, and which fires after `delete_move()` too: a page
+  saved in the old context after the callback ran is then carried to the new parent, without the files
+  core purged. A row stored after the event stays live under a missing context; it answers as a
+  missing page (`request::load()`), and the bin's task deletes it once its category is gone as well
+  (`lifecycle::delete_stranded()`). A live row whose category still exists is left alone.
 - **Core deletes the category's CONTEXT in both of its delete paths, so the files move inside the
-  callback or not at all.** `delete_full()` and `delete_move()` (`course/classes/category.php`) call
-  `local_page_pre_course_category_delete()` / `..._delete_move()` before anything else and end with
+  callback or not at all.** `delete_move()` (`course/classes/category.php`) calls
+  `local_page_pre_course_category_delete_move()` before anything else and ends with
   `$context->delete()`, which purges every component's files there. `lifecycle::category_moved()`
   therefore moves both areas (`move_area_files_to_new_context()`, item id = page id) BEFORE it
   re-points the row, and re-checks the slug in the new context under the save path's `menuname`
-  lock. A child category's pages are never the parent callback's business: `delete_full()` recurses
-  and calls the callback for each child itself, and `delete_move()` re-parents children with their own
+  lock, having read the pages under it. A child category's pages are never the parent's business: `delete_full()` recurses
+  and each child has an event of its own, and `delete_move()` re-parents children with their own
   contexts. A move to the root is refused (`movecatcontentstoroot`, core's own WS error) while the
   category holds a live page — core cannot complete that move anyway: it dies resolving the root's
   category context after the callbacks. The callbacks are found through `get_plugins_with_function()`,

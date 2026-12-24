@@ -56,4 +56,20 @@ final class styles_test extends \basic_testcase {
         }
         $this->assertDoesNotMatchRegularExpression('/\bcontent\s*:\s*(["\'])(?!\1)/', $css);
     }
+
+    /**
+     * No rule fades a page card: the delete dialog sits inside it, and opacity would hold it under the backdrop.
+     *
+     * @return void
+     */
+    public function test_no_rule_fades_a_card(): void {
+        $css = preg_replace('~/\*.*?\*/~s', '', file_get_contents(__DIR__ . '/../styles.css'));
+        preg_match_all('/([^{}]*\.custompages-card(?:-body)?[^{}]*)\{([^}]*)\}/', $css, $rules, PREG_SET_ORDER);
+
+        $selectors = implode(' ', array_column($rules, 1));
+        $this->assertStringContainsString('.custompages-card-body--archived', $selectors, 'Precondition: the rule is read.');
+        foreach ($rules as [, $selector, $body]) {
+            $this->assertDoesNotMatchRegularExpression('/\b(?:opacity|filter|transform)\s*:/', $body, trim($selector));
+        }
+    }
 }

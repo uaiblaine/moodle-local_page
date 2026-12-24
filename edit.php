@@ -140,12 +140,14 @@ echo html_writer::tag(
     ['class' => 'd-inline-flex align-items-center']
 );
 
-// Preview button.
-echo html_writer::link(
-    $previewlink,
-    html_writer::tag('i', '', ['class' => 'fas fa-eye me-1']) . ' ' . get_string('preview', 'editor'),
-    ['class' => 'btn btn-sm btn-success', 'target' => '_blank', 'rel' => 'noopener noreferrer']
-);
+// Preview button, once there is a stored page to show.
+if ($pageid > 0) {
+    echo html_writer::link(
+        $previewlink,
+        html_writer::tag('i', '', ['class' => 'fas fa-eye me-1']) . ' ' . get_string('preview', 'editor'),
+        ['class' => 'btn btn-sm btn-success', 'target' => '_blank', 'rel' => 'noopener noreferrer']
+    );
+}
 
 if ($contentbuildersupplement !== '') {
     echo $contentbuildersupplement;
