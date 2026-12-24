@@ -257,7 +257,7 @@ final class pages_list_test extends \advanced_testcase {
      *
      * Only an icon is drawn inside them, so without the attribute a screen reader announces a bare
      * link. The links are found by their content (an icon and nothing else), and each attribute is
-     * asserted inside its own opening tag.
+     * asserted inside its own opening tag. The name says which page the link acts on.
      *
      * @return void
      */
@@ -274,11 +274,13 @@ final class pages_list_test extends \advanced_testcase {
         $this->assertStringContainsString('fa-trash', $matches[2][1]);
 
         $view = s(get_string('view'));
-        $this->assertStringContainsString('aria-label="' . $view . '"', $matches[1][0]);
+        $viewpage = s(get_string('pageview_named', 'local_page', 'Page'));
+        $this->assertStringContainsString('aria-label="' . $viewpage . '"', $matches[1][0]);
         $this->assertStringContainsString('title="' . $view . '"', $matches[1][0]);
 
         $delete = s(get_string('delete', 'local_page'));
-        $this->assertStringContainsString('aria-label="' . $delete . '"', $matches[1][1]);
+        $deletepage = s(get_string('pagedelete_named', 'local_page', 'Page'));
+        $this->assertStringContainsString('aria-label="' . $deletepage . '"', $matches[1][1]);
         $this->assertStringContainsString('title="' . $delete . '"', $matches[1][1]);
     }
 
@@ -341,5 +343,31 @@ final class pages_list_test extends \advanced_testcase {
 
         $this->assertSame(0, $card->deletecontextid);
         $this->assertSame($CFG->wwwroot . '/contact', $card->friendlyurl);
+    }
+
+    /**
+     * Two cards' Edit, View and Remove controls have different names, each holding the whole page name, escaped once.
+     *
+     * The two names differ only after the hundredth character, where the card cuts the visible title.
+     *
+     * @return void
+     */
+    public function test_the_controls_of_two_cards_are_told_apart_by_name(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $start = str_repeat('Rules & dates ', 8);
+        $labels = [];
+        foreach (['first', 'second'] as $index => $end) {
+            $html = $this->renderer()->render_page_card(new page_card($index + 1, $start . $end, 'live', 0, 0, 'contact'));
+            preg_match_all('~<a\b[^>]*\baria-label="([^"]*)"~', $html, $matches);
+            $labels[$end] = $matches[1];
+            $this->assertCount(3, $matches[1]);
+            foreach ($matches[1] as $label) {
+                $this->assertStringContainsString(s($start . $end), $label);
+            }
+            $this->assertStringStartsWith(get_string('edit'), $matches[1][0], 'The visible word starts the name.');
+        }
+        $this->assertSame([], array_intersect($labels['first'], $labels['second']));
     }
 }

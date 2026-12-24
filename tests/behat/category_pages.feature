@@ -31,9 +31,12 @@ Feature: Authoring the custom pages that belong to a course category
     # The heading says whose pages these are; without it the screen is the same for every category.
     And I should see "Alpha campus" in the ".page-context-header" "css_element"
     When I click on "Add New Page" "link"
-    And I set the field "Title of the Page" to "Alpha campus handbook"
+    # A page that is not stored yet has nothing to preview.
+    Then "Preview" "link" should not exist
+    When I set the field "Title of the Page" to "Alpha campus handbook"
     And I press "Save changes"
-    And I click on "Return to Pages List" "link"
+    Then "Preview" "link" should exist
+    When I click on "Return to Pages List" "link"
     Then I should see "Alpha campus handbook"
     And I should see "Alpha campus" in the ".page-context-header" "css_element"
 

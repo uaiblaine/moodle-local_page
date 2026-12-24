@@ -55,6 +55,10 @@ namespace local_page\local;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 final class catalogue {
+    /** @var string What the read rule, the publish window and the answer read of a page. */
+    private const COLUMNS = 'id, contextid, pagename, menuname, metadescription, accesslevel, onlyloggedin, status, deleted, '
+        . 'pagedate, enddate';
+
     /**
      * The pages of a category the current viewer may read, ordered by name.
      *
@@ -79,11 +83,13 @@ final class catalogue {
         }
 
         // Step 3: this context's live pages, one statement. The deleted term only narrows: step 4 refuses one too.
+        // The page's HTML is left out. A column the read rule asks about must be named here: the rule
+        // reads a missing one as "no restriction".
         $rows = $DB->get_records('local_page', [
             'contextid' => (int) $context->id,
             'deleted' => 0,
             'status' => 'live',
-        ], 'id ASC');
+        ], 'id ASC', self::COLUMNS);
 
         // Step 4: the window, then the read-side rule, row by row.
         $now = time();

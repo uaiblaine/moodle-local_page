@@ -248,4 +248,45 @@ final class catalogue_test extends \advanced_testcase {
         $this->assertSame(links::page($edital)->out(false), $page['url']);
         $this->assertSame('', $answer[0]['description'], 'No description, the empty string.');
     }
+
+    /**
+     * The list reads no page's HTML, and every rule that withholds a page still has what it reads.
+     *
+     * The statement is taken from the database layer's own debugging output. A column the read rule
+     * asks about and the statement forgets reads as "no restriction", so each rule has a page here
+     * that only it withholds; the plain page is the control.
+     *
+     * @return void
+     */
+    public function test_the_list_reads_no_page_html_and_still_applies_every_rule(): void {
+        global $DB;
+
+        $category = (int) $this->getDataGenerator()->create_category()->id;
+        $withheld = [
+            'access level' => ['accesslevel' => 'moodle/site:config'],
+            'logged-in only' => ['onlyloggedin' => 1],
+            'not started' => ['pagedate' => time() + DAYSECS],
+            'ended' => ['enddate' => time() - DAYSECS],
+        ];
+        foreach ($withheld + ['plain' => []] as $name => $fields) {
+            $this->pages()->create_category_page($category, ['pagename' => $name] + $fields);
+        }
+        $this->setUser(null);
+        public_predicate::reset([$category]);
+
+        ob_start();
+        $DB->set_debug(true);
+        try {
+            $names = self::names(catalogue::for_viewer($category, public_predicate::class));
+        } finally {
+            $DB->set_debug(false);
+            $debug = ob_get_clean();
+        }
+
+        $this->assertSame(['plain'], $names);
+        $this->assertSame(1, preg_match('~SELECT\s+([^;]*?)\s+FROM\s+\S*local_page\b~i', $debug, $matches), $debug);
+        $columns = array_map('trim', explode(',', $matches[1]));
+        $this->assertContains('metadescription', $columns, 'Precondition: this is the list of the page\'s columns.');
+        $this->assertSame([], array_intersect(['*', 'pagecontent', 'contenthtml', 'meta', 'pagedata'], $columns));
+    }
 }

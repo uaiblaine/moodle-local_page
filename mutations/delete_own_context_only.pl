@@ -1,3 +1,2 @@
-# delete_own_context_only: lifecycle::category_deleted() drops the context filter and soft-deletes
-# every page of the site, the sibling category's and the site-wide ones included.
-s{\$rows = \$DB->get_records\('local_page', \['contextid' => \(int\) \$context->id\], 'id ASC'}{\$rows = \$DB->get_records('local_page', null, 'id ASC'};
+# delete_own_context_only: every page of the site is deleted with one category.
+s{\$rows = \$DB->get_records\('local_page', \['contextid' => \$contextid\], 'id ASC'}{\$rows = \$DB->get_records('local_page', null, 'id ASC'};

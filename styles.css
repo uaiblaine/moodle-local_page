@@ -11,8 +11,6 @@
     border-bottom-width: 3px;
     /* Emphasized bottom border */
     padding: 16px;
-    transition: opacity 0.2s ease-in-out;
-    /* Smooth transition for hover effects */
 }
 
 /* Modifier for draft status cards */
@@ -28,13 +26,10 @@
     /* Consistent border width */
     border-style: dashed;
     border-color: var(--bs-border-color, #dee2e6);
-    /* Ensure border color consistency */
-    opacity: 0.7;
-}
-
-.custompages-card-body--archived:hover {
-    opacity: 1;
-    /* Increase visibility on hover */
+    /*
+     * Ensure border color consistency. No opacity here: it would hold the delete dialog, which sits
+     * inside the card, under the modal backdrop.
+     */
 }
 
 /*

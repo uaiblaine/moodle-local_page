@@ -63,7 +63,8 @@ another page. Its row in `{local_page}`, its files and its public short link are
   URL. When another page has taken that URL meanwhile, that page keeps it and the restored page gets
   its id appended (`contato` becomes `contato-42`), as the confirmation says.
 - **Delete permanently**, and **Empty recycle bin**, remove the row, both file areas and the short
-  link, after a confirmation. They cannot be undone.
+  link, after a confirmation. They cannot be undone. A page somebody restores while they run is left
+  alone.
 - The scheduled task deletes permanently every page whose time in the bin is over (the retention
   setting above), and at once every page whose category was deleted: those can never be restored.
 
@@ -71,7 +72,8 @@ another page. Its row in `{local_page}`, its files and its public short link are
 
 A page keeps its embedded files in an area of its own. When the author removes an image from the
 text, the next save removes the file too, unless the *Content HTML* field still names it (by
-`@@PLUGINFILE@@/name` or by the page's own file address).
+`@@PLUGINFILE@@/name` or by the page's own file address), or a site page's head HTML does (by the
+page's own file address, the one form that works there).
 
 Files that belong to no page at all are deleted every week by the scheduled task *Delete custom page
 files that belong to no page* (`\local_page\task\collect_orphan_files`): those of pages that no
@@ -159,7 +161,8 @@ Moodle offers two ways to delete a course category, and its pages follow each of
   friendly URLs are released and their short codes removed, and their files go with the category.
   Unlike a page deleted from the pages screen they cannot be restored, so the recycle bin's task
   deletes their rows on its next run. A subcategory deleted along with it gives the same treatment to
-  its own pages.
+  its own pages. When Moodle stops half way, because one of the courses cannot be deleted, the
+  category stays and so do its pages, with their addresses and short codes.
 - **Deleting it and moving its content to another category.** Its pages move to that category with
   their files — the image and everything the text embeds — and answer at the new category's address.
   A short code keeps working and now leads to the new address. A page whose friendly URL the new

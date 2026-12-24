@@ -27,22 +27,24 @@ namespace local_page\local;
 /**
  * What becomes of a category's pages when core deletes the category.
  *
- * Core deletes a category in one of two ways, and each first calls a lib.php callback in every
- * plugin that declares it ({@see \core_course_category::delete_full()} and
- * {@see \core_course_category::delete_move()}):
+ * Core deletes a category in one of two ways, and both end with the event course_category_deleted,
+ * once the category and its context, with every file of every component stored there, are gone:
  *
- * - delete_full() calls local_page_pre_course_category_delete(), then deletes the category's
- *   children, courses and content, the category row, and finally its context, which purges every
- *   file of every component stored there. Each child category is deleted by its own delete_full(),
- *   which calls the callback again for that child, so this class never walks the category tree.
- * - delete_move() calls local_page_pre_course_category_delete_move(), then re-parents the
- *   children, moves the courses, cohorts, grades and content bank to the new parent, and deletes
- *   the category row and its context the same way. The children keep their own contexts, so their
- *   pages stay where they are.
+ * - {@see \core_course_category::delete_full()} deletes the category's children, courses and content
+ *   first, and stops with an exception when it cannot delete one of them, leaving the category in
+ *   place. So the pages are touched only by the event, when nothing can stop any more
+ *   ({@see self::category_deleted()}). Each child category is deleted by its own delete_full(), with
+ *   its own event, so this class never walks the category tree.
+ * - {@see \core_course_category::delete_move()} first calls
+ *   local_page_pre_course_category_delete_move(), before it has changed anything, then re-parents the
+ *   children and moves the courses, cohorts, grades and content bank to the new parent. The context is
+ *   deleted afterwards, so the pages, which are to survive, must have their files out of it by the time
+ *   the callback returns ({@see self::category_moved()}). The children keep their own contexts, so
+ *   their pages stay where they are.
  *
- * Both callbacks run before core has changed anything. Because the context is deleted afterwards, a
- * page that is to survive the deletion must have its files out of that context by the time the
- * callback returns.
+ * A page saved or restored in the category while core was working on it is still in the old context
+ * when the event comes. It is treated as the others were: deleted, or carried to the new parent, though
+ * its files went with the context.
  *
  * Nothing here writes output, redirects or logs, so tests can call both entry points exactly as core
  * does.
@@ -56,7 +58,26 @@ final class lifecycle {
     private const FILEAREAS = ['pagecontent', 'ogimage'];
 
     /**
-     * Soft-delete the pages of a category that core is about to delete with all its content.
+     * What the event of a deleted category does to the pages still stored in its context.
+     *
+     * The event's context id is the deleted context's: nothing can resolve it any more. Core reports an
+     * exception of an observer to developers only, so a move that cannot take the lock leaves its rows
+     * to {@see self::delete_stranded()}.
+     *
+     * @param \core\event\course_category_deleted $event
+     * @return void
+     */
+    public static function category_gone(\core\event\course_category_deleted $event): void {
+        $newparentid = (int) ($event->other['contentmovedcategoryid'] ?? 0);
+        if ($newparentid > 0) {
+            self::carry((int) $event->contextid, $newparentid);
+        } else {
+            self::category_deleted((int) $event->contextid);
+        }
+    }
+
+    /**
+     * Soft-delete the pages of a category that core has deleted with all its content.
      *
      * Every live page of the category's context is marked deleted with its friendly URL released and
      * its time recorded — the shape {@see bin::delete()} gives a page deleted by hand — and every row
@@ -64,23 +85,55 @@ final class lifecycle {
      * deleted by hand, these can never be restored, since the context goes with the category: the
      * bin's task deletes them for good ({@see bin::purge_expired()}).
      *
-     * The files are not touched: core purges the whole context right after this returns. Nor are the
-     * pages of the category's children, which live in contexts of their own and are handed to this
-     * method by core's recursion, one child at a time.
+     * The files are not touched: core purged the whole context. Nor are the pages of the category's
+     * children, which live in contexts of their own and are handed to this method by the event of each.
      *
-     * @param int $categoryid The category being deleted
+     * @param int $contextid The context id of the deleted category
      * @return void
      */
-    public static function category_deleted(int $categoryid): void {
+    public static function category_deleted(int $contextid): void {
         global $DB;
 
-        $context = \core\context\coursecat::instance($categoryid, IGNORE_MISSING);
-        if (!$context) {
-            // Every row is written with its category's context id, so a category without one stores no page.
+        if ($contextid <= 0) {
+            // 0 is the site's own pages.
             return;
         }
 
-        $rows = $DB->get_records('local_page', ['contextid' => (int) $context->id], 'id ASC', 'id, menuname, deleted');
+        $rows = $DB->get_records('local_page', ['contextid' => $contextid], 'id ASC', 'id, menuname, deleted');
+        self::soft_delete($rows);
+    }
+
+    /**
+     * Soft-delete the live pages of categories that no longer exist, for the recycle bin's task.
+     *
+     * The net under {@see self::category_gone()}: a save that began before the deletion can still store
+     * its row after the event. Both the context and the category must be gone. A live row whose category
+     * still exists is left alone, whatever happened to its context.
+     *
+     * @return void
+     */
+    public static function delete_stranded(): void {
+        global $DB;
+
+        self::soft_delete($DB->get_records_sql(
+            'SELECT p.id, p.menuname, p.deleted
+               FROM {local_page} p
+          LEFT JOIN {context} c ON c.id = p.contextid
+          LEFT JOIN {course_categories} cc ON cc.id = p.categoryid
+              WHERE p.deleted = 0 AND p.contextid <> 0 AND c.id IS NULL
+                    AND p.categoryid IS NOT NULL AND cc.id IS NULL'
+        ));
+    }
+
+    /**
+     * Mark pages deleted, release their friendly URLs and forget their short codes.
+     *
+     * @param array $rows Rows with id, menuname and deleted
+     * @return void
+     */
+    private static function soft_delete(array $rows): void {
+        global $DB;
+
         foreach ($rows as $row) {
             $pageid = (int) $row->id;
             if ((int) $row->deleted === 0) {
@@ -107,8 +160,12 @@ final class lifecycle {
      *    a page the new parent already holds keeps its slug, and the arriving page gains its id,
      *    the way slug::normalise_all() settles a duplicate.
      *
-     * The loop runs under the lock the editor's save takes, so a page saved into the new parent at the
-     * same moment cannot claim a slug between the check and the write.
+     * The pages are read and moved under the lock the editor's save takes, so a page saved into the new
+     * parent at the same moment cannot claim a slug between the check and the write, and a page created
+     * or renamed while this waited for the lock is carried as it is now, with the files that save wrote.
+     *
+     * When core stops after this has run (delete_move() returns false if the courses cannot be moved),
+     * the pages stay in the new parent, live and with their short codes, where they were being moved.
      *
      * Deleted rows move too, with their files, so a page deleted by hand can still be restored by hand;
      * their -deleted-<id> slugs are never compared, since uniqueness binds only live pages. The public
@@ -145,21 +202,27 @@ final class lifecycle {
             // Every row is written with its category's context id, so a category without one stores no page.
             return;
         }
-        $oldcontextid = (int) $oldcontext->id;
-
-        $rows = $DB->get_records('local_page', ['contextid' => $oldcontextid], 'id ASC', 'id, menuname, deleted');
-        if (!$rows) {
-            return;
-        }
 
         if ($newparentid <= 0) {
-            foreach ($rows as $row) {
-                if ((int) $row->deleted === 0) {
-                    throw new \moodle_exception('movecatcontentstoroot', 'error');
-                }
+            if ($DB->record_exists('local_page', ['contextid' => (int) $oldcontext->id, 'deleted' => 0])) {
+                throw new \moodle_exception('movecatcontentstoroot', 'error');
             }
             return;
         }
+
+        self::carry((int) $oldcontext->id, $newparentid);
+    }
+
+    /**
+     * Carry every page stored in one context to a category, as {@see self::category_moved()} describes.
+     *
+     * @param int $oldcontextid Context id the pages are stored under; the context may be gone already
+     * @param int $newparentid The category they move to
+     * @return void
+     * @throws \moodle_exception categorymovebusy while a save holds the lock
+     */
+    private static function carry(int $oldcontextid, int $newparentid): void {
+        global $DB;
 
         $newcontextid = (int) scope::for_category($newparentid)->id;
         $fs = get_file_storage();
@@ -170,6 +233,7 @@ final class lifecycle {
         }
 
         try {
+            $rows = $DB->get_records('local_page', ['contextid' => $oldcontextid], 'id ASC', 'id, menuname, deleted');
             foreach ($rows as $row) {
                 $pageid = (int) $row->id;
 

@@ -243,7 +243,7 @@ class local_page_renderer extends plugin_renderer_base {
      * @param \core\context|null $context Context the editor is working in; the system context by default
      */
     public function save_page($page = false, ?\core\context $context = null) {
-        global $CFG, $DB;
+        global $CFG, $DB, $USER;
         require_once($CFG->dirroot . '/local/page/lib.php');
         $formcontext = $context ?? context_system::instance();
         $mform = new pages_edit_product_form($page, $formcontext);
@@ -282,15 +282,24 @@ class local_page_renderer extends plugin_renderer_base {
                 $draftitemid,
                 (string) $pagecontenttext,
                 (string) ($data->contenthtml ?? ''),
-                $itemid
+                $itemid,
+                // The head field is absent from the form while its setting is off: what is stored counts then.
+                (string) ($data->meta ?? $editable->meta ?? '')
             );
 
             /*
-             * Where the embedded files live: see pages_edit_product_form::pagecontent_itemid(). A
-             * new page has no id yet, so its text is stored raw and rewritten right after the
-             * insert, below. An existing page's files are written inside the lock, below.
+             * Where the embedded files live: see pages_edit_product_form::pagecontent_itemid(). The
+             * text is stored with its placeholders from the start, by the two core functions
+             * file_save_draft_area_files() would run on it, because the files themselves are only
+             * written once the row is, below.
              */
             $newpage = $itemid <= 0;
+            $pagecontenttext = file_merge_draft_areas(
+                $draftitemid,
+                \core\context\user::instance((int) $USER->id)->id,
+                $pagecontenttext
+            ) ?? $pagecontenttext;
+            $pagecontenttext = file_rewrite_urls_to_pluginfile($pagecontenttext, $draftitemid);
 
             $data->pagedata = '';
 
@@ -337,13 +346,13 @@ class local_page_renderer extends plugin_renderer_base {
              * The uniqueness of a friendly URL is decided by a read followed by a write, so two
              * editors saving the same slug at the same moment would both pass the form's check and
              * both store it. Serialise the whole write on one named lock and re-read inside it.
-             * A lock we cannot take within the timeout means another save is in flight, which is
-             * the same situation as losing the race, so it is reported the same way.
+             * A lock we cannot take within the timeout says nothing about the slug: a category move
+             * and the orphan file task hold the same lock.
              */
             $lockfactory = \core\lock\lock_config::get_lock_factory('local_page');
             $lock = $lockfactory->get_lock('menuname', 10);
             if (!$lock) {
-                throw new \moodle_exception('menuname_taken', 'local_page');
+                throw new \moodle_exception('savebusy', 'local_page');
             }
 
             try {
@@ -374,23 +383,6 @@ class local_page_renderer extends plugin_renderer_base {
                     throw new \moodle_exception('menuname_taken', 'local_page');
                 }
 
-                /*
-                 * Only now, with the lock held and the slug re-checked: the save makes the live area
-                 * equal to the draft, so a save refused above must not have touched it, or the page
-                 * would keep its old text over files that text no longer finds.
-                 */
-                if (!$newpage) {
-                    $recordpage->pagecontent = file_save_draft_area_files(
-                        $draftitemid,
-                        $writecontext->id,
-                        'local_page',
-                        'pagecontent',
-                        $itemid,
-                        ['subdirs' => true],
-                        $pagecontenttext
-                    );
-                }
-
                 $result = $page->update($recordpage);
 
                 /*
@@ -407,42 +399,42 @@ class local_page_renderer extends plugin_renderer_base {
                     );
                     $DB->set_field('local_page', 'menuname', $autoslug, ['id' => (int) $result]);
                 }
+
+                /*
+                 * Only now, with the lock held and the row written: the save makes the live area equal
+                 * to the draft, so a save refused above, by a check or by the database, must not have
+                 * touched it, or the page would keep its old text over files that text no longer finds.
+                 * Still inside the lock, because lifecycle::category_moved() carries a page's files
+                 * under it: files written after the release could land in a context the page has left.
+                 */
+                if ($result && $result > 0) {
+                    file_save_draft_area_files(
+                        $draftitemid,
+                        $writecontext->id,
+                        'local_page',
+                        'pagecontent',
+                        (int) $result,
+                        ['subdirs' => true]
+                    );
+
+                    $options = local_page_ogimage_filemanager_options();
+                    if (isset($data->ogimage_filemanager)) {
+                        file_postupdate_standard_filemanager(
+                            $data,
+                            'ogimage',
+                            $options,
+                            $writecontext,
+                            'local_page',
+                            'ogimage',
+                            $result
+                        );
+                    }
+                }
             } finally {
                 $lock->release();
             }
 
-            if ($result && $result > 0 && $newpage) {
-                /*
-                 * The itemid of a page's files is its own id, which exists only now. Save
-                 * the draft area under it and store the rewritten text over the raw one, so the
-                 * @@PLUGINFILE@@ placeholders point at the area the files actually landed in.
-                 */
-                $rewritten = file_save_draft_area_files(
-                    $draftitemid,
-                    $writecontext->id,
-                    'local_page',
-                    'pagecontent',
-                    (int) $result,
-                    ['subdirs' => true],
-                    $pagecontenttext
-                );
-                $DB->set_field('local_page', 'pagecontent', $rewritten, ['id' => (int) $result]);
-            }
-
             if ($result && $result > 0) {
-                $options = local_page_ogimage_filemanager_options();
-                if (isset($data->ogimage_filemanager)) {
-                    file_postupdate_standard_filemanager(
-                        $data,
-                        'ogimage',
-                        $options,
-                        $writecontext,
-                        'local_page',
-                        'ogimage',
-                        $result
-                    );
-                }
-
                 /*
                  * A category page gets its public short address the first time it is saved, so an
                  * author has something to share from then on. This is the one place codes are

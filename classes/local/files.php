@@ -31,7 +31,7 @@ namespace local_page\local;
  *
  * - The author removes it from the text. The editor's draft area still holds it, and a save makes
  *   the page's area equal to the draft, so it would stay for good. prune_draft() removes, before the
- *   save, every draft file neither of the page's two HTML fields names.
+ *   save, every draft file none of the page's three HTML fields names.
  * - Its page is gone, or never existed: the page was deleted permanently by something other than the
  *   recycle bin, or the file sits under item id 0, the area every site page shared before step
  *   2026102800. Every page keeps its files under its own id in its own context, so a file whose
@@ -49,7 +49,7 @@ final class files {
     /**
      * Remove from an editor's draft area every file the page's text does not name.
      *
-     * A file is kept when either field names it: the editor's text by its draft address (the
+     * A file is kept when a field names it: the editor's text by its draft address (the
      * editor rewrites every embedded file to one), contenthtml by the @@PLUGINFILE@@ placeholder or
      * by the page's own file address, which an author may paste there. Each file looks for its own
      * path, as written and with each segment URL-encoded, in both fields as posted, URL-decoded once
@@ -60,6 +60,9 @@ final class files {
      * file_remove_editor_orphaned_files() reads the editor's text alone, so it would delete a file
      * only contenthtml uses.
      *
+     * The head field keeps a file by the page's own file address alone, the one form that works there:
+     * the viewer writes that field out as it is, with no placeholder turned into an address.
+     *
      * Only the current user's draft area is read and written, so a posted draft item id can reach
      * nothing else.
      *
@@ -67,25 +70,39 @@ final class files {
      * @param string $text The editor's text, as posted
      * @param string $contenthtml The page's raw HTML field, as posted
      * @param int $pageid The page's id, or 0 for a page not saved yet
+     * @param string $meta The page's head HTML field, as posted or as stored when the form has no such field
      * @return int Number of draft files removed
      */
-    public static function prune_draft(int $draftitemid, string $text, string $contenthtml, int $pageid): int {
+    public static function prune_draft(
+        int $draftitemid,
+        string $text,
+        string $contenthtml,
+        int $pageid,
+        string $meta = ''
+    ): int {
         global $USER;
 
         if ($draftitemid <= 0) {
             return 0;
         }
 
-        $prefixes = [
+        $bodyprefixes = [
             '/user/draft/' . $draftitemid . '/',
             '@@PLUGINFILE@@/',
         ];
+        $headprefixes = [];
         if ($pageid > 0) {
-            $prefixes[] = '/local_page/pagecontent/' . $pageid . '/';
+            $headprefixes[] = '/local_page/pagecontent/' . $pageid . '/';
         }
 
-        $raw = $text . "\0" . $contenthtml;
-        $hays = [$raw, rawurldecode($raw), html_entity_decode($raw, ENT_QUOTES | ENT_HTML5)];
+        // Each text to search, with the references that count in it.
+        $hays = [];
+        foreach ([[$text . "\0" . $contenthtml, array_merge($bodyprefixes, $headprefixes)], [$meta, $headprefixes]] as $source) {
+            [$raw, $prefixes] = $source;
+            foreach ([$raw, rawurldecode($raw), html_entity_decode($raw, ENT_QUOTES | ENT_HTML5)] as $hay) {
+                $hays[] = [$hay, $prefixes];
+            }
+        }
 
         $removed = 0;
         $usercontext = \context_user::instance($USER->id);
@@ -95,7 +112,7 @@ final class files {
             $spellings = array_unique([$path, implode('/', array_map('rawurlencode', explode('/', $path)))]);
 
             $used = false;
-            foreach ($hays as $hay) {
+            foreach ($hays as [$hay, $prefixes]) {
                 foreach ($prefixes as $prefix) {
                     foreach ($spellings as $spelling) {
                         if (self::names($hay, $prefix . $spelling)) {
@@ -120,7 +137,7 @@ final class files {
      *
      * The reference must be followed by the end of the text or by a character that cannot continue
      * a file address in HTML: a quote, whitespace, ?, #, <, >, ), ] or &, or the NUL that joins the
-     * page's two fields.
+     * page's two body fields.
      *
      * @param string $hay The text
      * @param string $needle The reference

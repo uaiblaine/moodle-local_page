@@ -37,6 +37,10 @@ namespace local_page\local;
  * class checks the context, the deleted flag and, on a restore, the publishing gate the save path
  * applies, and writes no output.
  *
+ * A restore and a permanent deletion decide and write under one lock, the menuname lock the editor's
+ * save takes, and read the row again once they hold it: a page restored while a purge was running
+ * stays restored.
+ *
  * @package    local_page
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -159,25 +163,16 @@ final class bin {
      * @param int $pageid Page id
      * @param \core\context $context Context the caller checked its capability in
      * @return bool True when the bin held the page and it was deleted; false when it did not
+     * @throws \moodle_exception binpurgebusy while a save holds the lock
      */
     public static function purge(int $pageid, \core\context $context): bool {
-        global $DB;
-
-        $exists = $DB->record_exists('local_page', [
-            'id' => $pageid,
-            'contextid' => scope::stored_contextid($context),
-            'deleted' => 1,
-        ]);
-        if (!$exists) {
-            return false;
-        }
-
-        self::erase($pageid, $context);
-        return true;
+        return self::erase($pageid, $context) ?? throw new \moodle_exception('binpurgebusy', 'local_page');
     }
 
     /**
      * Delete every page of a context's bin permanently.
+     *
+     * A page restored meanwhile is left alone. A busy lock stops the loop, and the rest stays in the bin.
      *
      * @param \core\context $context Context the caller checked its capability in
      * @return int Number of pages deleted
@@ -185,8 +180,11 @@ final class bin {
     public static function empty(\core\context $context): int {
         $count = 0;
         foreach (self::items($context) as $row) {
-            self::erase((int) $row->id, $context);
-            $count++;
+            $erased = self::erase((int) $row->id, $context);
+            if ($erased === null) {
+                break;
+            }
+            $count += (int) $erased;
         }
         return $count;
     }
@@ -247,7 +245,10 @@ final class bin {
      * A page is over its time when it was deleted at least binexpiry seconds ago; a retention of 0
      * keeps every page. A page whose context no longer exists can never be restored: core deleted its
      * category, and its files with the category's context ({@see lifecycle::category_deleted()}). Such
-     * a row is deleted whatever the retention, with its short codes.
+     * a row is deleted whatever the retention, with its short codes. So is a live row left behind by a
+     * category that no longer exists ({@see lifecycle::delete_stranded()}).
+     *
+     * A busy lock stops the run, and the next one carries on.
      *
      * @param int $now The time to measure the retention against
      * @return int Number of pages deleted
@@ -259,10 +260,11 @@ final class bin {
 
         $expiry = self::expiry();
         if ($expiry > 0) {
+            $cutoff = $now - $expiry;
             $rows = $DB->get_records_select(
                 'local_page',
                 'deleted = 1 AND timedeleted > 0 AND timedeleted <= :cutoff',
-                ['cutoff' => $now - $expiry],
+                ['cutoff' => $cutoff],
                 'id ASC',
                 'id, contextid'
             );
@@ -272,11 +274,16 @@ final class bin {
                     ? \core\context\system::instance()
                     : \core\context::instance_by_id((int) $row->contextid, IGNORE_MISSING);
                 if ($context) {
-                    self::erase((int) $row->id, $context);
-                    $count++;
+                    $erased = self::erase((int) $row->id, $context, $cutoff);
+                    if ($erased === null) {
+                        return $count;
+                    }
+                    $count += (int) $erased;
                 }
             }
         }
+
+        lifecycle::delete_stranded();
 
         // The stored convention writes 0 for the system context, which always exists.
         $orphans = $DB->get_fieldset_sql(
@@ -287,8 +294,11 @@ final class bin {
            ORDER BY p.id ASC'
         );
         foreach ($orphans as $pageid) {
-            self::erase((int) $pageid, null);
-            $count++;
+            $erased = self::erase((int) $pageid, null);
+            if ($erased === null) {
+                return $count;
+            }
+            $count += (int) $erased;
         }
 
         return $count;
@@ -297,37 +307,67 @@ final class bin {
     /**
      * Delete a page's row, files, deployed H5P packages and short codes, and log it.
      *
-     * The writes share one transaction, so a failure leaves the page in the bin with everything it
-     * had. A context of null is a page whose context is gone: core already deleted its files, and the
-     * event is logged against the system context.
+     * The page is read again under the lock {@see self::restore()} takes, and left alone when it is no
+     * longer what the caller chose: a page in the bin of that context, and for the retention one whose
+     * time is still over. The writes share one transaction, so a failure leaves the page in the bin
+     * with everything it had. A context of null is a page whose context is gone: core already deleted
+     * its files, and the event is logged against the system context.
      *
      * @param int $pageid Page id
      * @param \core\context|null $context The page's context, or null when it no longer exists
-     * @return void
+     * @param int|null $cutoff Delete only a page moved to the bin at or before this time; null for any
+     * @return bool|null True when the page was deleted; false when the bin no longer holds it; null
+     *     when the lock was busy
      */
-    private static function erase(int $pageid, ?\core\context $context): void {
+    private static function erase(int $pageid, ?\core\context $context, ?int $cutoff = null): ?bool {
         global $DB;
 
-        $transaction = $DB->start_delegated_transaction();
-
-        if ($context !== null) {
-            $fs = get_file_storage();
-            foreach (files::FILEAREAS as $filearea) {
-                foreach ($fs->get_area_files($context->id, 'local_page', $filearea, $pageid, 'id', false) as $file) {
-                    files::forget_h5p($file);
-                }
-                $fs->delete_area_files($context->id, 'local_page', $filearea, $pageid);
-            }
+        $lock = \core\lock\lock_config::get_lock_factory('local_page')->get_lock('menuname', 10);
+        if (!$lock) {
+            return null;
         }
 
-        links::forget($pageid);
-        $DB->delete_records('local_page', ['id' => $pageid]);
+        try {
+            $row = $DB->get_record('local_page', ['id' => $pageid, 'deleted' => 1], 'id, contextid, timedeleted');
+            if (!$row || ($cutoff !== null && (int) $row->timedeleted > $cutoff)) {
+                return false;
+            }
+            $inplace = $context === null
+                ? !$DB->record_exists('context', ['id' => $row->contextid])
+                : (int) $row->contextid === scope::stored_contextid($context);
+            if (!$inplace) {
+                return false;
+            }
 
-        $transaction->allow_commit();
+            $transaction = $DB->start_delegated_transaction();
+            try {
+                if ($context !== null) {
+                    $fs = get_file_storage();
+                    foreach (files::FILEAREAS as $filearea) {
+                        foreach ($fs->get_area_files($context->id, 'local_page', $filearea, $pageid, 'id', false) as $file) {
+                            files::forget_h5p($file);
+                        }
+                        $fs->delete_area_files($context->id, 'local_page', $filearea, $pageid);
+                    }
+                }
+
+                links::forget($pageid);
+                $DB->delete_records('local_page', ['id' => $pageid]);
+
+                $transaction->allow_commit();
+            } catch (\Throwable $exception) {
+                // Before the lock is released: a database lock cannot be released inside a failed transaction.
+                $transaction->rollback($exception);
+            }
+        } finally {
+            $lock->release();
+        }
 
         \local_page\event\page_purged::create([
             'objectid' => $pageid,
             'context' => $context ?? \core\context\system::instance(),
         ])->trigger();
+
+        return true;
     }
 }

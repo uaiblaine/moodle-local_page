@@ -25,12 +25,13 @@
 namespace local_page\local;
 
 use local_page\tests\ogimage_fixture;
+use local_page\tests\racing_lock_factory;
 use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * Tests for \local_page\local\lifecycle, called directly.
  *
- * These call the class the way the lib.php callbacks do, so each can assert what the class does
+ * These call the class the way the lib.php callback and the event observer do, so each can assert what the class does
  * on its own — above all what it leaves alone. What core does around it (deleting the context,
  * recursing into the children) is asserted in tests/lib_test.php, which goes through
  * core_course_category::delete_full() and delete_move() for real.
@@ -41,6 +42,16 @@ use PHPUnit\Framework\Attributes\CoversClass;
  */
 #[CoversClass(lifecycle::class)]
 final class lifecycle_test extends \advanced_testcase {
+    /**
+     * Forget what another process was to do.
+     *
+     * @return void
+     */
+    protected function tearDown(): void {
+        racing_lock_factory::reset();
+        parent::tearDown();
+    }
+
     /**
      * The plugin's own data generator.
      *
@@ -165,7 +176,7 @@ final class lifecycle_test extends \advanced_testcase {
         // Precondition: the slug is held in the category before the deletion.
         $this->assertTrue(slug::is_taken('handbook', 0, $this->contextid($category)));
 
-        lifecycle::category_deleted($category);
+        lifecycle::category_deleted($this->contextid($category));
 
         $row = $this->row((int) $page->id);
         $this->assertSame(1, (int) $row->deleted, 'The page is soft-deleted.');
@@ -318,5 +329,163 @@ final class lifecycle_test extends \advanced_testcase {
         $empty = (int) $this->getDataGenerator()->create_category()->id;
         lifecycle::category_moved($empty, 0);
         $this->assertSame(0, $DB->count_records('local_page', ['contextid' => $this->contextid($empty)]));
+    }
+
+    /**
+     * A category deletion core stops half way leaves the category's pages live, with their short codes.
+     *
+     * Core cannot delete the site course, so a category that holds it stops delete_full() after the
+     * plugins' callbacks have run, as a course with a pending asynchronous backup does. The control is
+     * the same category once nothing stops it.
+     *
+     * @return void
+     */
+    public function test_a_category_deletion_core_stops_leaves_the_pages_alone(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $category = (int) $this->getDataGenerator()->create_category()->id;
+        $pageid = (int) $this->pages()->create_category_page($category, ['menuname' => 'handbook'])->id;
+        $this->seed_code($pageid);
+
+        $DB->set_field('course', 'category', $category, ['id' => SITEID]);
+        try {
+            \core_course_category::get($category)->delete_full(false);
+            $this->fail('Precondition: core stops at the course it cannot delete.');
+        } catch (\moodle_exception $exception) {
+            $this->assertSame('cannotdeletecategorycourse', $exception->errorcode);
+        }
+        $row = $this->row($pageid);
+        $this->assertSame(0, (int) $row->deleted);
+        $this->assertSame('handbook', $row->menuname);
+        $this->assertSame(1, $this->codes($pageid));
+
+        $DB->set_field('course', 'category', 0, ['id' => SITEID]);
+        \core_course_category::get($category)->delete_full(false);
+        $this->assertSame(1, (int) $this->row($pageid)->deleted, 'control: the deletion went through');
+        $this->assertSame(0, $this->codes($pageid));
+    }
+
+    /**
+     * A page created in a category while core is deleting it goes with it, or moves with its content.
+     *
+     * The page is written when core reports a course of the category updated or deleted, after the
+     * plugins' callbacks and before the context goes. The site page is the control.
+     *
+     * @return void
+     */
+    public function test_a_page_that_arrives_during_the_deletion_follows_the_category(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $sitepage = (int) $this->pages()->create_page(['menuname' => 'handbook'])->id;
+        $target = (int) $this->getDataGenerator()->create_category()->id;
+        $resident = (int) $this->pages()->create_category_page($target, ['menuname' => 'handbook'])->id;
+
+        foreach (['deleted' => 'course_deleted', 'moved' => 'course_updated'] as $how => $eventname) {
+            $category = (int) $this->getDataGenerator()->create_category()->id;
+            $this->getDataGenerator()->create_course(['category' => $category]);
+            $late = null;
+            \core\event\manager::phpunit_replace_observers([
+                [
+                    'eventname' => '\\core\\event\\' . $eventname,
+                    'callback' => function () use (&$late, $category): void {
+                        $late ??= (int) $this->pages()->create_category_page($category, ['menuname' => 'handbook'])->id;
+                    },
+                ],
+                ['eventname' => '\core\event\course_category_deleted', 'callback' => [lifecycle::class, 'category_gone']],
+            ]);
+
+            if ($how === 'deleted') {
+                \core_course_category::get($category)->delete_full(false);
+                $this->assertSame(1, (int) $this->row($late)->deleted);
+                $this->assertSame(slug::deleted_name('handbook', $late), $this->row($late)->menuname);
+            } else {
+                \core_course_category::get($category)->delete_move($target);
+                $this->assertSame(0, (int) $this->row($late)->deleted);
+                $this->assertSame($this->contextid($target), (int) $this->row($late)->contextid);
+                $this->assertSame($target, (int) $this->row($late)->categoryid);
+                $this->assertSame('handbook-' . $late, $this->row($late)->menuname, 'The resident keeps its address.');
+            }
+        }
+
+        $this->assertSame('handbook', $this->row($resident)->menuname);
+        $this->assertSame(0, (int) $this->row($sitepage)->deleted);
+    }
+
+    /**
+     * The plugin registers the observer core calls when a category is gone.
+     *
+     * @return void
+     */
+    public function test_the_observer_of_a_deleted_category_is_registered(): void {
+        global $CFG;
+
+        $observers = [];
+        require($CFG->dirroot . '/local/page/db/events.php');
+
+        $callbacks = array_column($observers, 'callback', 'eventname');
+        $this->assertSame('\local_page\local\lifecycle::category_gone', $callbacks['\core\event\course_category_deleted']);
+        $this->assertTrue(is_callable($callbacks['\core\event\course_category_deleted']));
+    }
+
+    /**
+     * A move works from the pages as they are once it holds the lock, not as they were before it.
+     *
+     * Another save renames a page to a slug the new parent holds and creates a page with a file, at
+     * the moment the move asks for the lock. The page nobody touched is the control.
+     *
+     * @return void
+     */
+    public function test_a_move_reads_the_pages_under_the_lock(): void {
+        global $CFG, $DB;
+
+        $this->resetAfterTest();
+        $category = (int) $this->getDataGenerator()->create_category()->id;
+        $target = (int) $this->getDataGenerator()->create_category()->id;
+        $old = $this->contextid($category);
+        $new = $this->contextid($target);
+        $resident = (int) $this->pages()->create_category_page($target, ['menuname' => 'contact'])->id;
+        $renamed = (int) $this->pages()->create_category_page($category, ['menuname' => 'news'])->id;
+        $quiet = (int) $this->pages()->create_category_page($category, ['menuname' => 'about'])->id;
+        $created = null;
+
+        $CFG->lock_factory = racing_lock_factory::class;
+        racing_lock_factory::reset(function () use ($DB, $renamed, $category, $old, &$created): void {
+            $DB->set_field('local_page', 'menuname', 'contact', ['id' => $renamed]);
+            $created = (int) $this->pages()->create_category_page($category, ['menuname' => 'late'])->id;
+            $this->store_body_file($old, $created);
+        });
+        lifecycle::category_moved($category, $target);
+
+        $this->assertSame('contact', $this->row($resident)->menuname);
+        $this->assertSame('contact-' . $renamed, $this->row($renamed)->menuname, 'The new name is the one compared.');
+        $this->assertSame($new, (int) $this->row($created)->contextid, 'The new page is carried.');
+        $this->assertSame(1, $this->files($new, 'pagecontent', $created), 'With its file.');
+        $this->assertSame('about', $this->row($quiet)->menuname, 'control: carried as it was');
+        $this->assertSame($new, (int) $this->row($quiet)->contextid);
+    }
+
+    /**
+     * The first page of a category that held none when its move began is carried too.
+     *
+     * @return void
+     */
+    public function test_a_move_carries_the_first_page_of_an_empty_category(): void {
+        global $CFG;
+
+        $this->resetAfterTest();
+        $category = (int) $this->getDataGenerator()->create_category()->id;
+        $target = (int) $this->getDataGenerator()->create_category()->id;
+        $created = null;
+
+        $CFG->lock_factory = racing_lock_factory::class;
+        racing_lock_factory::reset(function () use ($category, &$created): void {
+            $created = (int) $this->pages()->create_category_page($category, ['menuname' => 'first'])->id;
+        });
+        lifecycle::category_moved($category, $target);
+
+        $this->assertNotNull($created, 'Precondition: the move asked for the lock.');
+        $this->assertSame($this->contextid($target), (int) $this->row($created)->contextid);
     }
 }

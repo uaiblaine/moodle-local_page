@@ -603,4 +603,27 @@ final class edit_form_test extends \advanced_testcase {
         // An empty field is no image to check.
         $this->assertArrayNotHasKey('ogimage_filemanager', $this->errors(['contextid' => $contextid], $context));
     }
+
+    /**
+     * A value longer than its column is refused on its own field; one that just fits is accepted.
+     *
+     * The access level is a real capability followed by empty entries, so only its length can be wrong.
+     *
+     * @return void
+     */
+    public function test_a_value_longer_than_its_column_is_refused(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $accesslevel = str_pad('moodle/site:config', 100, ',');
+        $fits = ['pagename' => str_repeat('é', 255), 'menuname' => str_repeat('a', 255), 'accesslevel' => $accesslevel];
+        $this->assertSame([], array_intersect_key($this->errors($fits), $fits), 'control: each value just fits');
+
+        foreach (['pagename' => 255, 'menuname' => 255, 'accesslevel' => 100] as $field => $maxlength) {
+            $filler = $field === 'accesslevel' ? ',' : 'a';
+            $errors = $this->errors([$field => $fits[$field] . $filler] + $fits);
+            $this->assertSame(get_string('maximumchars', '', $maxlength), $errors[$field] ?? null, $field);
+            $this->assertCount(1, array_intersect_key($errors, $fits), "{$field}: no other field is refused");
+        }
+    }
 }

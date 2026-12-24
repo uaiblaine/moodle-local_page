@@ -83,13 +83,16 @@ if ($action === 'purge' || $action === 'empty') {
     if ($confirm && $posted) {
         require_sesskey();
         if ($action === 'purge') {
-            bin::purge($pageid, $context);
-            $message = get_string('binpurged', 'local_page');
+            $done = bin::purge($pageid, $context);
+            $message = $done ? get_string('binpurged', 'local_page') : get_string('binpurgegone', 'local_page');
         } else {
             bin::empty($context);
-            $message = get_string('binemptied', 'local_page');
+            // What is left was kept by a busy lock, or arrived meanwhile.
+            $done = bin::count($context) === 0;
+            $message = $done ? get_string('binemptied', 'local_page') : get_string('binnotemptied', 'local_page');
         }
-        redirect($binurl, $message, null, \core\output\notification::NOTIFY_SUCCESS);
+        $type = $done ? \core\output\notification::NOTIFY_SUCCESS : \core\output\notification::NOTIFY_WARNING;
+        redirect($binurl, $message, null, $type);
     }
 
     if ($action === 'purge') {

@@ -35,6 +35,7 @@
     * deleteurl - Address the delete form posts to (pages.php, no query string)
     * sesskey - Session key the delete form posts
     * deletecontextid - Context id the delete form posts for a category page; 0 for a site page
+    * editlabel, viewlabel, deletelabel - Accessible names of the card's controls, each naming the page
 
     Example context (json):
     {
@@ -52,7 +53,10 @@
         "viewurl": "/local/page/?id=123",
         "deleteurl": "/local/page/pages.php",
         "sesskey": "abc123",
-        "deletecontextid": 42
+        "deletecontextid": 42,
+        "editlabel": "Edit 'Sample Page'",
+        "viewlabel": "View 'Sample Page'",
+        "deletelabel": "Remove 'Sample Page'"
     }
 }}
 <div class="custompages-card rounded">
@@ -70,7 +74,7 @@
 
         {{! Edit button }}
         <div class="w-100 border-bottom mb-2 pb-2">
-            <a href="{{{editurl}}}" class="edit-btn m-0 btn btn-secondary w-100">{{#str}}edit, moodle{{/str}}</a>
+            <a href="{{{editurl}}}" class="edit-btn m-0 btn btn-secondary w-100" aria-label="{{editlabel}}">{{#str}}edit, moodle{{/str}}</a>
         </div>
 
         {{! Standard URL }}
@@ -95,7 +99,7 @@
             <div class="row w-100 g-0 mt-2 border-top pt-3">
                 {{! View button }}
                 <div class="col me-2">
-                    <a href="{{{viewurl}}}" target="_blank" rel="noopener noreferrer" class="m-0 btn btn-info w-100" aria-label="{{#str}}view, moodle{{/str}}" title="{{#str}}view, moodle{{/str}}">
+                    <a href="{{{viewurl}}}" target="_blank" rel="noopener noreferrer" class="m-0 btn btn-info w-100" aria-label="{{viewlabel}}" title="{{#str}}view, moodle{{/str}}">
                         <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>
                     </a>
                 </div>
@@ -105,7 +109,7 @@
                        data-bs-toggle="modal" 
                        data-bs-target="#deleteConfirmModal{{id}}" 
                        role="button"
-                       aria-label="{{#str}}delete, local_page{{/str}}"
+                       aria-label="{{deletelabel}}"
                        title="{{#str}}delete, local_page{{/str}}">
                         <i class="fa fa-trash" aria-hidden="true"></i>
                     </a>

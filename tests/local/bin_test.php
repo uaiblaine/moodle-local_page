@@ -24,6 +24,7 @@
 
 namespace local_page\local;
 
+use local_page\tests\racing_lock_factory;
 use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
@@ -42,6 +43,16 @@ use PHPUnit\Framework\Attributes\CoversClass;
 #[CoversClass(\local_page\event\page_restored::class)]
 #[CoversClass(\local_page\event\page_purged::class)]
 final class bin_test extends \advanced_testcase {
+    /**
+     * Forget what another process was to do.
+     *
+     * @return void
+     */
+    protected function tearDown(): void {
+        racing_lock_factory::reset();
+        parent::tearDown();
+    }
+
     /**
      * The plugin's own data generator.
      *
@@ -537,5 +548,164 @@ final class bin_test extends \advanced_testcase {
 
         $this->assertFalse($this->row($old));
         $this->assertNotFalse($this->row($recent));
+    }
+
+    /**
+     * A page restored while the bin is being emptied survives, with its row, its files and its code.
+     *
+     * The restore runs when the loop asks for the lock of its first page: the list was read before.
+     * The page erased by the same call is the control.
+     *
+     * @return void
+     */
+    public function test_empty_leaves_a_page_restored_meanwhile(): void {
+        global $CFG, $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $context = $this->category_context();
+        $restored = $this->page_with_files($context, ['menuname' => 'kept']);
+        $erased = $this->page_with_files($context);
+        bin::delete($restored, $context);
+        bin::delete($erased, $context);
+        $this->assertSame([$erased, $restored], array_map('intval', array_keys(bin::items($context))), 'Precondition: the order.');
+
+        $CFG->lock_factory = racing_lock_factory::class;
+        racing_lock_factory::reset(static function () use ($restored, $context): void {
+            bin::restore($restored, $context);
+        });
+        $this->assertSame(1, bin::empty($context), 'Only the page deleted is counted.');
+
+        $this->assertFalse($this->row($erased), 'control: the other page is gone');
+        $this->assertSame(0, (int) $this->row($restored)->deleted);
+        $this->assertSame(2, $this->file_count($context, $restored));
+        $this->assertTrue($DB->record_exists('shortlink', ['component' => 'local_page', 'identifier' => (string) $restored]));
+    }
+
+    /**
+     * A permanent deletion that finds the page restored under the lock deletes nothing and says so.
+     *
+     * @return void
+     */
+    public function test_purge_leaves_a_page_restored_meanwhile(): void {
+        global $CFG;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $context = $this->category_context();
+        $pageid = $this->page_with_files($context);
+        bin::delete($pageid, $context);
+
+        $CFG->lock_factory = racing_lock_factory::class;
+        racing_lock_factory::reset(static function () use ($pageid, $context): void {
+            bin::restore($pageid, $context);
+        });
+        $this->assertFalse(bin::purge($pageid, $context));
+        $this->assertSame(0, (int) $this->row($pageid)->deleted);
+        $this->assertSame(2, $this->file_count($context, $pageid));
+
+        // Control: nobody restores it this time.
+        bin::delete($pageid, $context);
+        racing_lock_factory::reset();
+        $this->assertTrue(bin::purge($pageid, $context));
+        $this->assertFalse($this->row($pageid));
+    }
+
+    /**
+     * The retention leaves a page restored after it was chosen, and one that went back to the bin just now.
+     *
+     * @return void
+     */
+    public function test_purge_expired_leaves_a_page_whose_time_started_again(): void {
+        global $CFG, $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        set_config('binexpiry', 7 * DAYSECS, 'local_page');
+        $context = $this->category_context();
+        $now = time();
+        $pages = [];
+        foreach (['erased', 'restored', 'again'] as $label) {
+            $pages[$label] = $this->page_with_files($context);
+            bin::delete($pages[$label], $context);
+            $DB->set_field('local_page', 'timedeleted', $now - 8 * DAYSECS, ['id' => $pages[$label]]);
+        }
+
+        $CFG->lock_factory = racing_lock_factory::class;
+        racing_lock_factory::reset(static function () use ($pages, $context): void {
+            bin::restore($pages['restored'], $context);
+            bin::restore($pages['again'], $context);
+            bin::delete($pages['again'], $context);
+        });
+        $this->assertSame(1, bin::purge_expired($now));
+
+        $this->assertFalse($this->row($pages['erased']), 'control: a page whose time is over is gone');
+        $this->assertSame(0, (int) $this->row($pages['restored'])->deleted);
+        $this->assertSame(2, $this->file_count($context, $pages['restored']));
+        $this->assertSame(1, (int) $this->row($pages['again'])->deleted);
+        $this->assertSame(2, $this->file_count($context, $pages['again']), 'Its retention starts again.');
+    }
+
+    /**
+     * While another process holds the lock nothing is deleted, and every page stays in the bin.
+     *
+     * @return void
+     */
+    public function test_a_busy_lock_keeps_every_page_in_the_bin(): void {
+        global $CFG, $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $context = $this->category_context();
+        $pageid = $this->page_with_files($context);
+        bin::delete($pageid, $context);
+        $DB->set_field('local_page', 'timedeleted', time() - 8 * DAYSECS, ['id' => $pageid]);
+
+        $CFG->lock_factory = racing_lock_factory::class;
+        racing_lock_factory::reset(null, false);
+        $this->assertSame(0, bin::empty($context));
+        $this->assertSame(0, bin::purge_expired(time()));
+        try {
+            bin::purge($pageid, $context);
+            $this->fail('Deleted without the lock.');
+        } catch (\moodle_exception $exception) {
+            $this->assertSame('binpurgebusy', $exception->errorcode);
+        }
+        $this->assertSame(1, bin::count($context));
+        $this->assertSame(2, $this->file_count($context, $pageid));
+
+        // Control: the lock is free.
+        racing_lock_factory::reset();
+        $this->assertSame(1, bin::empty($context));
+    }
+
+    /**
+     * A live page left behind by a category that no longer exists is deleted; one whose category exists is not.
+     *
+     * Both rows name a context that is gone. A damaged context table must not cost a page, so the
+     * category is asked too; a site page names neither.
+     *
+     * @return void
+     */
+    public function test_purge_expired_removes_live_pages_of_a_deleted_category(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        set_config('binexpiry', 0, 'local_page');
+        $context = $this->category_context();
+        $stranded = $this->page_with_files($context);
+        $damaged = $this->page_with_files($context);
+        $sitepage = $this->page_with_files(\context_system::instance());
+        $DB->set_field('local_page', 'contextid', 999999999, ['id' => $stranded]);
+        $DB->set_field('local_page', 'categoryid', 999999999, ['id' => $stranded]);
+        $DB->set_field('local_page', 'contextid', 999999998, ['id' => $damaged]);
+
+        $this->assertSame(1, bin::purge_expired(time()));
+
+        $this->assertFalse($this->row($stranded));
+        $this->assertFalse($DB->record_exists('shortlink', ['component' => 'local_page', 'identifier' => (string) $stranded]));
+        $this->assertSame(0, (int) $this->row($damaged)->deleted, 'its category still exists');
+        $this->assertSame(0, (int) $this->row($sitepage)->deleted);
     }
 }

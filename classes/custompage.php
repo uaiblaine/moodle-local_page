@@ -157,7 +157,8 @@ class custompage {
      *
      * Friendly URLs are unique per context, not site-wide, so the lookup names the context as it is
      * stored: 0 for a site-wide page, the context id for a category's page (see
-     * {@see \local_page\local\scope}). The default 0 is the site-wide lookup.
+     * {@see \local_page\local\scope}). The default 0 is the site-wide lookup. The value is lower-cased
+     * as every stored one is, so the answer does not depend on how the database compares letter case.
      *
      * @param string $menuname The menuname to load.
      * @param bool $editor Whether the page is being loaded for editing.
@@ -176,7 +177,7 @@ class custompage {
                 "SELECT * FROM {local_page}
                  WHERE menuname = :menuname AND contextid = :contextid AND deleted = 0
                  ORDER BY id DESC",
-                ['menuname' => $menuname, 'contextid' => $contextid],
+                ['menuname' => \core_text::strtolower((string) $menuname), 'contextid' => $contextid],
                 IGNORE_MULTIPLE
             );
         }
