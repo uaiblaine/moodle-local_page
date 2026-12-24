@@ -93,11 +93,11 @@ class page_card implements renderable, templatable {
 
         $data = new stdClass();
         $data->id = $this->id;
-        $shortname = shorten_text($this->name, 100);
-        $data->name = $shortname;
-        // What each control is called by a screen reader: the action and the page, in full and plain
-        // (the template escapes it), since the name above may be cut short.
+        // Filtered as the public page shows it, and plain: the template escapes it.
         $fullname = format_string((string) $this->name, true, ['context' => $context, 'escape' => false]);
+        $data->name = shorten_text($fullname, 100);
+        // What each control is called by a screen reader: the action and the page, in full, since the
+        // name above may be cut short.
         $data->editlabel = get_string('pageedit_named', 'local_page', $fullname);
         $data->viewlabel = get_string('pageview_named', 'local_page', $fullname);
         $data->deletelabel = get_string('pagedelete_named', 'local_page', $fullname);

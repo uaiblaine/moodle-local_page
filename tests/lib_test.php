@@ -64,7 +64,6 @@ require_once($CFG->dirroot . '/local/page/lib.php');
 #[CoversFunction('local_page_require_editable_page')]
 #[CoversFunction('local_page_pluginfile')]
 #[CoversFunction('local_page_save_target_context')]
-#[CoversFunction('local_page_pre_course_category_delete')]
 #[CoversFunction('local_page_pre_course_category_delete_move')]
 final class lib_test extends \advanced_testcase {
     /**
