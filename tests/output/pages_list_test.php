@@ -285,6 +285,38 @@ final class pages_list_test extends \advanced_testcase {
     }
 
     /**
+     * The title and the delete question show the page's name filtered, cut on the filtered text and
+     * escaped once, as the public page and the card's accessible names do.
+     *
+     * @return void
+     */
+    public function test_the_visible_name_of_a_card_is_filtered(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        filter_set_global_state('multilang', TEXTFILTER_ON);
+        filter_set_applies_to_strings('multilang', true);
+
+        $title = function (string $name): string {
+            $html = $this->renderer()->render_page_card(new page_card(7, $name, 'live', 0, 0, 'contact'));
+            $this->assertSame(1, preg_match('~<h5 class="custompages-title[^>]*>(.*?)</h5>~s', $html, $heading));
+            $this->assertSame(1, preg_match('~<div class="modal-body">\s*<p>(.*?)</p>~s', $html, $question));
+            $this->assertSame(get_string('confirmdeletepage', 'local_page', $heading[1]), $question[1]);
+            return $heading[1];
+        };
+        $multilang = fn (string $en, string $other): string => '<span lang="en" class="multilang">' . $en . '</span>'
+            . '<span lang="pt_br" class="multilang">' . $other . '</span>';
+
+        $this->assertSame('Terms &amp; dates', $title($multilang('Terms & dates', 'Termos e datas')));
+        // The cut counts what is shown: this name is stored in more than a hundred characters and shown in 90.
+        $ninety = str_repeat('abcdefghi ', 8) . 'abcdefghij';
+        $this->assertSame($ninety, $title($multilang($ninety, 'Termos')));
+
+        // The controls: a plain name is shown as it is, and a long one is still cut, at a word.
+        $this->assertSame('Terms &amp; dates', $title('Terms & dates'));
+        $this->assertSame(str_repeat('abcdefghi ', 9) . '...', $title(str_repeat('abcdefghi ', 12)));
+    }
+
+    /**
      * The contents of a rendered card's friendly URL block, and of no other address block.
      *
      * Every address on the card sits in the same kind of pre element, so the block is found by the

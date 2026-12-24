@@ -32,6 +32,12 @@ observer; no table changes and no upgrade step.
 - The editor of a page not saved yet has no Preview button, which could only answer "no permission"
   (LP-12).
 
+- **The list of pages shows a page's name filtered**, as 1.0.10+uai.25. The card's title and the question
+  that confirms a deletion printed the markup of a name written in two languages (multilang); the
+  public page and the recycle bin already showed the filtered name.
+- `tests/lib_test.php` no longer declares the coverage of a callback that was removed, which failed a run
+  with coverage; `tests/covers_attributes_test.php` checks every declared function against the code.
+
 ### Changed
 - The editor no longer fills a `contextid` value into its defaults: the hidden field it fed was
   removed in 1.0.10+uai.22, and nothing read the value since. No change in what the form shows or
